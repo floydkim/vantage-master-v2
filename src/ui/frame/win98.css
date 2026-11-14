@@ -385,6 +385,13 @@ body:has(.battle-backdrop) .w98-window:not(.w98-dialog) > .w98-caption {
   line-height: 16px;
 }
 
+/* 모달 메시지 상자 뒤를 막는 판(확장판·에디터의 알림): 상자는 이 판 안에서 화면 좌표 그대로 */
+.w98-block {
+  position: absolute;
+  inset: 0;
+  z-index: 201;
+}
+
 /* 바탕화면 실행 아이콘(LaunchIcon): 자리는 style(처음 왼쪽 위), 32 × 32 그림과 아래 흰 글자. 골라지면 그림에 파란 반투명(아이콘 모양 그대로)·글자 바탕 #000080,
    초점이면 글자에 점선. 끄는 동안 반투명 그림자(.ghost), 아이콘 위 터치는 스크롤·확대 대신 끌기 */
 .w98-desktop-icon {

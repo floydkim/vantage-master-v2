@@ -16,6 +16,7 @@ import {
   masterInfoHit,
   masterInfoImage,
   WORLD_W,
+  readWorldPoints,
   worldHit,
   worldImage,
 } from '../../src/ui/world/worldArt.ts';
@@ -126,5 +127,58 @@ describe('맵 고르기 창 순서(0x4514a2)', () => {
     expect(mapSelectOrder(['world', 'mapInfo', 'masterInfo', 'help'], [], 'world')).toEqual(['world', 'mapInfo', 'masterInfo', 'help']);
     // 마스터 정보만 닫혀 있었다: 그것만 새로 맨 위
     expect(mapSelectOrder(['world', 'mapInfo', 'help'], ['masterInfo'], 'world')).toEqual(['world', 'mapInfo', 'help', 'masterInfo']);
+  });
+});
+
+describe('확장판 월드(내 맵 묶음)', () => {
+  const points = [[300, 200], [300, 200], [306, 204], [500, 100]] as const;
+  const four = new Array(4).fill(1);
+
+  it('worldImage·worldHit은 points를 받으면 원작 점 대신 그 점들을 그리고 판정한다', () => {
+    expect(worldImage(art, four, -1, -1, 0, null, points)).toEqual(worldImage({ ...art, points }, four, -1, -1, 0));
+    expect(worldHit(art, four, 500, 100, points)).toBe(3);
+    expect(worldHit(art, four, art.points[0][0], art.points[0][1], points)).toBe(-1); // 원작 점 자리는 비었다
+  });
+
+  it('readWorldPoints: 원작 맵 점 52개(월드 그림 재료와 같은 표)', () => {
+    expect(readWorldPoints(exe)).toEqual(art.points);
+    expect(readWorldPoints(exe)).toHaveLength(52);
+  });
+
+  it('worldImage: 고른 맵의 점은 맨 나중에 그려 겹친 점에 가리지 않는다(원작 점은 겹치지 않아 그림이 같다)', () => {
+    const img = worldImage(art, four, 0, -1, 0, null, points);
+    const alone = worldImage(art, [1, 0, 0, 0], 0, -1, 0, null, points);
+    const none = worldImage(art, [0, 0, 0, 0], 0, -1, 0, null, points);
+    let drawn = 0;
+    for (let y = 200 - 12; y < 200 + 12; y++) {
+      for (let x = 300 - 12; x < 300 + 12; x++) {
+        const i = y * WORLD_W + x;
+        if (alone[i] === none[i]) continue; // 고른 점의 투명 픽셀(뒤 점이 보여도 된다)
+        drawn++;
+        expect(img[i], `${x},${y}`).toBe(alone[i]);
+      }
+    }
+    expect(drawn).toBeGreaterThan(100);
+  });
+
+  it('worldHit after: 겹친 점은 고른 맵 다음 것을 돌아가며(마지막 다음은 처음), 없으면 처음 것', () => {
+    expect(worldHit(art, four, 302, 202, points)).toBe(0);
+    expect(worldHit(art, four, 302, 202, points, 0)).toBe(1);
+    expect(worldHit(art, four, 302, 202, points, 1)).toBe(2);
+    expect(worldHit(art, four, 302, 202, points, 2)).toBe(0);
+    expect(worldHit(art, four, 302, 202, points, 3)).toBe(0); // 고른 맵이 그 자리에 없으면 처음
+    expect(worldHit(art, four, 293, 193, points, 1)).toBe(0); // (306, 204) 점 밖: 0·1만 겹침
+  });
+
+  it('mapInfoImage: preview가 null이면 미리보기 자리는 바탕 그대로, label을 주면 이름표 대신 그 글', () => {
+    const map = mapOf(3);
+    const view = { hover: -1, frame: 0, timeLimit: 3 };
+    const plain = mapInfoImage(art, map, preview(3), view);
+    const blank = mapInfoImage(art, map, null, view);
+    for (let r = 44; r < 44 + 168; r++) for (let c = 24; c < 24 + 260; c++) expect(blank[r * MAP_INFO_W + c], `${c},${r}`).toBe(art.mapInfo[r * MAP_INFO_W + c]);
+    expect(blank.subarray(0, 44 * MAP_INFO_W)).toEqual(plain.subarray(0, 44 * MAP_INFO_W));
+    const labelled = mapInfoImage(art, map, preview(3), { ...view, label: 'EX' });
+    expect(labelled.subarray(0, 44 * MAP_INFO_W)).not.toEqual(plain.subarray(0, 44 * MAP_INFO_W));
+    expect(labelled.subarray(44 * MAP_INFO_W)).toEqual(plain.subarray(44 * MAP_INFO_W));
   });
 });

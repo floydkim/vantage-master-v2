@@ -100,9 +100,10 @@ export function fitPicture(r: Rect, size: Size): Rect {
   return { left: x, top: y, right: x + size.width * k, bottom: y + size.height * k };
 }
 
-/** 대화 관리자 키:Enter는 기본 단추(BS_DEFPUSHBUTTON, 없으면 IDOK 1), Esc는 IDCANCEL(2). 그 밖은 null */
-export function dialogKey(d: Dialog, key: string): number | null {
+/** 대화 관리자 키:Enter는 포커스가 간 누름 단추(focused), 없으면 기본 단추(BS_DEFPUSHBUTTON, 없으면 IDOK 1), Esc는 IDCANCEL(2). 그 밖은 null */
+export function dialogKey(d: Dialog, key: string, focused?: number): number | null {
   if (key === 'Escape') return 2;
   if (key !== 'Enter') return null;
+  if (focused !== undefined) return focused;
   return d.controls.find((c) => c.className === 0x80 && (c.style & 0xf) === 1)?.id ?? 1;
 }

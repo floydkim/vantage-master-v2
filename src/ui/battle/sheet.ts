@@ -57,6 +57,9 @@ export interface BattleSheet {
   readonly sky: Sky;
 }
 
+/** 테마 배경 칩 수(시트의 배경 칸 0x400 안). 부품 칩 번호가 이 밖이면 시트의 빈(검은) 칸을 그린다 */
+export const backgroundChips = (read: ReadAny, map: GameMap): number => Math.min(BACKGROUND_CHIPS, Math.floor(read(map.header.backgroundId).length / CHIP));
+
 // vmv2.exe 0x00401a0c(배경 칩, 어두운 판) + 0x0042266c(하늘) + 0x0043b6c2(마스크, 부품 단)
 export function buildSheet(exe: ExeImage, read: ReadAny, map: GameMap): BattleSheet {
   const chips = new Uint8Array(SHEET_CHIPS * CHIP);

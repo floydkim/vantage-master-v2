@@ -96,7 +96,8 @@ export function DialogBox({
       tabIndex={-1}
       style={{ left: at.x + moved.x, top: at.y + moved.y, width: layout.outer.width, height: layout.outer.height, padding: metrics.dlgFrame, outline: 'none' }}
       onKeyDown={(e) => {
-        const id = dialogKey(dialog, e.key);
+        const focused = (e.target as HTMLElement).closest<HTMLElement>('button.w98-push')?.dataset.id;
+        const id = dialogKey(dialog, e.key, focused === undefined ? undefined : Number(focused));
         if (!enabled || id === null || off(id)) return;
         e.preventDefault();
         onCommand(id, 'click');
@@ -151,7 +152,7 @@ export function DialogBox({
           }
           if (c.className === BUTTON) {
             return (
-              <button key={i} type="button" className={`w98-push${kind === BS_DEFPUSHBUTTON ? ' default' : ''}`} style={style} disabled={off(c.id)} onClick={() => onCommand(c.id, 'click')}>
+              <button key={i} type="button" data-id={c.id} className={`w98-push${kind === BS_DEFPUSHBUTTON ? ' default' : ''}`} style={style} disabled={off(c.id)} onClick={() => onCommand(c.id, 'click')}>
                 {label}
               </button>
             );

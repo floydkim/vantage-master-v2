@@ -31,5 +31,13 @@ it('저장한 아이콘 자리: 수 둘이면 그 자리, 없거나 망가졌으
   const home = { x: 8, y: 8 };
   expect(iconPos('{"x":355,"y":231}')).toEqual({ x: 355, y: 231 });
   expect(iconPos('{"x":-20,"y":9000}')).toEqual({ x: -20, y: 9000 }); // 화면 안으로 들이는 것은 keepInside
-  expect([null, '', 'not json', 'null', '3', '{}', '{"x":1}', '{"x":"1","y":2}', '{"x":null,"y":2}'].map(iconPos)).toEqual(Array(9).fill(home));
+  expect([null, '', 'not json', 'null', '3', '{}', '{"x":1}', '{"x":"1","y":2}', '{"x":null,"y":2}'].map((s) => iconPos(s))).toEqual(Array(9).fill(home));
+});
+
+it('아이콘마다 자리를 따로 읽는다: iconPos(저장 글, home)', () => {
+  const home = { x: 8, y: 88 };
+  expect(iconPos(null, home)).toEqual(home);
+  expect(iconPos('broken', home)).toEqual(home);
+  expect(iconPos('{"x":5,"y":6}', home)).toEqual({ x: 5, y: 6 });
+  expect(iconPos(null)).toEqual({ x: 8, y: 8 }); // 기본은 원작 아이콘 자리
 });

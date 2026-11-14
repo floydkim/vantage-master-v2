@@ -4,7 +4,7 @@ import { toggleItem } from '../../engine/battleStart.ts';
 import { readScenarioData, scenarioEnemy } from '../../engine/scenario.ts';
 import type { SideRecord } from '../../engine/state.ts';
 import { readMasterTable } from '../../formats/masterTable.ts';
-import { loadMap } from '../../formats/mapData.ts';
+import { type GameMap, loadMap } from '../../formats/mapData.ts';
 import { WIN98 } from '../frame/frame.ts';
 import { ScreenLayer } from '../frame/Desktop.tsx';
 import { dialogLayout } from '../frame/dialogLayout.ts';
@@ -33,6 +33,7 @@ import {
   mapInfoImage,
   mapSelectOrder,
   MASTER_INFO_H,
+  PREVIEW,
   MASTER_INFO_W,
   masterInfoClick,
   masterInfoHit,
@@ -41,6 +42,7 @@ import {
   WORLD_W,
   worldHit,
   worldImage,
+  type WorldPoints,
 } from './worldArt.ts';
 
 const TICK_MS = 48;
@@ -53,6 +55,20 @@ export interface WorldSettings extends FreeBattleSetup {
 }
 
 type Child = 'world' | 'mapInfo' | 'masterInfo' | 'help';
+
+/** 확장판(설계 2026-11-11 §7): 월드 창에 보일 맵 묶음(원작 52개 점 대신). settings.selected는 이 묶음의 차례 */
+export interface WorldMaps {
+  /** 월드 창 제목 */
+  readonly title: string;
+  readonly points: WorldPoints;
+  readonly map: (i: number) => GameMap;
+  /** 맵 정보 창 미리보기(RGBA 260 × 168, 원작 DATA10 그림 대신): 지금 고른 두 진영 마스터가 서 있다 */
+  readonly preview: (i: number, masters: readonly [number, number]) => Uint8ClampedArray;
+  /** 맵 정보 창 이름표(바이트 글) */
+  readonly label: string;
+  /** 도움말(바이트 글): 고른 맵의 설명, 고른 맵이 없으면 i = −1 */
+  readonly description: (i: number) => string;
+}
 
 /**
  * 프리 모드 월드 장면(장면 3, 0x4516f4): 월드 창(크기 조절·스크롤), 맵을 고르면 맵 정보 창과 마스터 정보 창, 도움말 창. 96ms 깜빡임(0x451d12).
@@ -72,6 +88,7 @@ export function WorldScene({
   onSettings,
   onStart,
   onTitle,
+  maps,
 }: {
   readonly original: Original;
   readonly sound: Sound;
@@ -90,12 +107,14 @@ export function WorldScene({
   readonly onSettings: (s: WorldSettings) => void;
   readonly onStart: (s: WorldSettings, places: WindowPlaces) => void;
   readonly onTitle: () => void;
+  /** 확장판 맵 묶음. 없으면 원작 맵 52개 */
+  readonly maps?: WorldMaps;
 }) {
   const { exe, read } = original;
   const art = useMemo(() => loadWorldArt(exe, read), [exe, read]);
   const scenarioData = useMemo(() => ({ masters: readMasterTable(exe), ...readScenarioData(exe) }), [exe]);
   const scenario = settings.scenario;
-  const flags = scenario?.flags ?? FLAGS;
+  const flags = useMemo(() => (maps ? maps.points.map(() => 1) : (scenario?.flags ?? FLAGS)), [maps, scenario]);
   const editable = !scenario; // 0x42ad13(시나리오 = 0)
   const layout = useMemo(() => worldLayout(client, WIN98, { help: true, chat: false }), [client]);
   const o = outer(WIN98);
@@ -131,31 +150,42 @@ export function WorldScene({
     }, TICK_MS);
     return () => clearInterval(id);
   }, []);
-  const map = useMemo(() => (settings.selected >= 0 ? loadMap(exe, read, settings.selected) : null), [exe, read, settings.selected]);
+  const map = useMemo(() => (settings.selected < 0 ? null : maps ? maps.map(settings.selected) : loadMap(exe, read, settings.selected)), [exe, read, settings.selected, maps]);
+  const [master0, master1] = [settings.sides[0].master, settings.sides[1].master];
+  const custom = useMemo(() => (maps && settings.selected >= 0 ? maps.preview(settings.selected, [master0, master1]) : null), [maps, settings.selected, master0, master1]);
+  const describe = (m: GameMap, i: number) => (maps ? maps.description(i) : mapDescription(m, !!scenario));
   const cleared = !!map && flags[map.index] === 2;
   const colors = useMemo(() => dibColors(worldPalette(read, map ? read(map.header.paletteId) : null, cleared)), [read, map, cleared]);
   const help = useMemo(() => new HelpWindow(read), [read]);
-  const [helpText, setHelpText] = useState(() => (map ? mapDescription(map, !!scenario) : ''));
+  const [helpText, setHelpText] = useState(() => (map ? describe(map, settings.selected) : (maps?.description(-1) ?? '')));
   const layer = useContext(ScreenLayer);
   // 마스터 편집(0x483ef8): READY·맵 정보·마스터 정보 창 닫기는 소리 없이 버린다(0x42aeb6), 도움말은 맵 설명
   const [editing, setEditing] = useState<Editing | null>(null);
   const descriptions = useMemo(() => readDescriptions(exe).masters, [exe]);
   const endEdit = () => {
     setEditing(null);
-    if (map) setHelpText(mapDescription(map, !!scenario)); // 0x42aeb6 → 0x424e78
+    if (map) setHelpText(describe(map, settings.selected)); // 0x42aeb6 → 0x424e78
   };
 
-  const paint = (ref: HTMLCanvasElement | null, image: Uint8Array, w: number, h: number) => ref?.getContext('2d')?.putImageData(new ImageData(toRgba(image, colors), w, h), 0, 0);
+  const paint = (ref: HTMLCanvasElement | null, image: Uint8Array, w: number, h: number, patch?: (rgba: Uint8ClampedArray) => void) => {
+    const rgba = toRgba(image, colors);
+    patch?.(rgba);
+    ref?.getContext('2d')?.putImageData(new ImageData(rgba, w, h), 0, 0);
+  };
   const worldCanvas = useRef<HTMLCanvasElement>(null);
   const mapCanvas = useRef<HTMLCanvasElement>(null);
   const masterCanvas = useRef<HTMLCanvasElement>(null);
   const helpCanvas = useRef<HTMLCanvasElement>(null);
   // 창마다 그림이 바뀔 때만 칠한다(깜빡임 프레임은 96ms마다)
   const mode = scenario ? scenario.mode : null;
-  useEffect(() => paint(worldCanvas.current, worldImage(art, flags, settings.selected, worldHover, frames.world, mode), WORLD_W, WORLD_H), [art, flags, settings.selected, worldHover, frames.world, mode, colors]);
+  useEffect(() => paint(worldCanvas.current, worldImage(art, flags, settings.selected, worldHover, frames.world, mode, maps?.points), WORLD_W, WORLD_H), [art, flags, settings.selected, worldHover, frames.world, mode, colors, maps]);
   useEffect(() => {
-    if (open.mapInfo && map) paint(mapCanvas.current, mapInfoImage(art, map, read((10 << 16) | (0xad + map.index * 2)), { hover: mapHover, frame: frames.mapInfo, timeLimit: settings.timeLimit, cleared, reward: mode !== null && map.index < scenarioData.rewards.length ? scenarioData.rewards[map.index] : -1 }), MAP_INFO_W, MAP_INFO_H);
-  }, [open.mapInfo, map, art, read, mapHover, frames.mapInfo, settings.timeLimit, cleared, mode, scenarioData, colors]);
+    if (!open.mapInfo || !map) return;
+    const view = { hover: mapHover, frame: frames.mapInfo, timeLimit: settings.timeLimit, cleared, reward: mode !== null && map.index < scenarioData.rewards.length ? scenarioData.rewards[map.index] : -1, label: maps?.label };
+    // 확장판 내 맵은 미리보기 자리에 줄인 전장 그림(RGBA)을 덮는다
+    const patch = custom ? (rgba: Uint8ClampedArray) => { for (let r = 0; r < PREVIEW.h; r++) rgba.set(custom.subarray(r * PREVIEW.w * 4, (r + 1) * PREVIEW.w * 4), ((PREVIEW.y + r) * MAP_INFO_W + PREVIEW.x) * 4); } : undefined;
+    paint(mapCanvas.current, mapInfoImage(art, map, custom ? null : read((10 << 16) | (0xad + map.index * 2)), view), MAP_INFO_W, MAP_INFO_H, patch);
+  }, [open.mapInfo, map, art, read, mapHover, frames.mapInfo, settings.timeLimit, cleared, mode, scenarioData, colors, custom, maps]);
   useEffect(() => {
     if (open.masterInfo) paint(masterCanvas.current, masterInfoImage(art, settings.sides, settings.controllers, masterHover, editable), MASTER_INFO_W, MASTER_INFO_H);
   }, [open.masterInfo, art, settings.sides, settings.controllers, masterHover, editable, colors]);
@@ -168,7 +198,7 @@ export function WorldScene({
   // vmv2.exe 0x004514a2(맵, 0): 소리 1(같은 맵도), 맵 정보·마스터 정보 만들기/갱신, 도움말 = 맵 설명(0x424e78), 월드 창 맨 아래로
   const select = (m: number) => {
     for (const n of clickSounds('world', m)) sound.call(['ui', n]);
-    const next = m === map?.index ? map : loadMap(exe, read, m);
+    const next = m === settings.selected && map ? map : maps ? maps.map(m) : loadMap(exe, read, m);
     // 시나리오는 고를 때마다 적 진영을 맵의 MAS로(0x42d2e9)
     if (scenario) onSettings({ ...settings, selected: m, sides: [settings.sides[0], scenarioEnemy(scenarioData, read(next.header.enemyMasterId), scenario.mode)] });
     else if (m !== settings.selected) onSettings({ ...settings, selected: m });
@@ -178,7 +208,7 @@ export function WorldScene({
     }
     if (!open.masterInfo) setMasterHover(-1); // 새 창(0x42ad13)의 마우스 위도 −1
     setOpen({ mapInfo: true, masterInfo: true });
-    setHelpText(mapDescription(next, !!scenario));
+    setHelpText(describe(next, m));
     const created = (['mapInfo', 'masterInfo'] as const).filter((k) => !open[k]);
     setOrder((v) => mapSelectOrder<Child>(v, created, 'world'));
   };
@@ -186,15 +216,15 @@ export function WorldScene({
 
   return (
     <div className="world-scene">
-      <MdiChild title={exe.cString(0x475cac)} kind="sizable" scroll {...child('world')} onClose={onTitle}>
+      <MdiChild title={maps?.title ?? exe.cString(0x475cac)} kind="sizable" scroll {...child('world')} onClose={onTitle}>
         <canvas
           ref={worldCanvas}
           width={WORLD_W}
           height={WORLD_H}
-          onMouseMove={(e) => setWorldHover(worldHit(art, flags, ...point(e)))}
+          onMouseMove={(e) => setWorldHover(worldHit(art, flags, ...point(e), maps?.points))}
           onMouseDown={(e) => {
             if (e.button !== 0) return;
-            const hit = worldHit(art, flags, ...point(e));
+            const hit = worldHit(art, flags, ...point(e), maps?.points, maps ? settings.selected : -1); // 확장판: 겹친 점은 돌아가며
             setWorldHover(hit);
             if (hit < 0) return raise('world'); // 0x4520fe: 빈 곳은 월드 창을 맨 위로(소리 없음)
             select(hit);

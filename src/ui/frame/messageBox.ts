@@ -12,7 +12,8 @@ export const IDOK = 1;
 
 export function messageBox(title: string, text: string, buttons: readonly { readonly id: number; readonly text: string }[]): Dialog {
   const lines = text.split('\n');
-  const textW = Math.max(...lines.map((l) => l.length)) * 4;
+  // 바이트 글(원작)은 글자마다 한 칸, 확장판의 한글(유니코드)은 두 칸(갈무리 한글은 평균 글자 폭의 약 1.5배)
+  const textW = Math.max(...lines.map((l) => [...l].reduce((n, c) => n + (c.charCodeAt(0) > 0xff ? 2 : 1), 0))) * 4;
   const textH = lines.length * 8;
   const buttonsW = buttons.length * BUTTON.w + (buttons.length - 1) * BUTTON.gap;
   const w = Math.max(textW, buttonsW) + MARGIN * 2;

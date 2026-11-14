@@ -43,8 +43,8 @@ export class RangeSearch {
   private readonly tables: TerrainTables;
   private readonly heights: Uint8Array;
 
-  // vmv2.exe 0x004404f7(0x440458 그래프 복사, 0x440e74 유닛 표시, 0x440f33 ZOC, 버킷 비우기) + 0x00440567(시작 칸)
-  constructor(tables: TerrainTables, graph: Uint8Array, heights: Uint8Array, units: readonly (Occupant | null)[], index: number, mover: Mover) {
+  // vmv2.exe 0x004404f7(0x440458 그래프 복사, 0x440e74 유닛 표시, 0x440f33 ZOC, 버킷 비우기) + 0x00440567(시작 칸, begin이 거짓이면 뺌)
+  constructor(tables: TerrainTables, graph: Uint8Array, heights: Uint8Array, units: readonly (Occupant | null)[], index: number, mover: Mover, begin = true) {
     this.tables = tables;
     this.heights = heights;
     const w = new Uint8Array(graph);
@@ -66,6 +66,12 @@ export class RangeSearch {
         for (let d = 0; d < DIRECTIONS; d++) if ((w[at + 2 + d] << 24) >> 24 < BLOCKED) w[this.neighbor(at, d) + 0x12] |= 4;
       }
     }
+    if (begin) this.start(self);
+  }
+
+  /** 그 유닛 자리에서 넓히기 시작한다. 그래프는 그대로 둔다(맵 AI 계산 0x44c06e은 같은 그래프에서 칸마다 다시 시작) (vmv2.exe 0x00440567) */
+  start(self: Occupant): void {
+    const w = this.w;
     const start = cellAt(self.x, self.y);
     w[start + 8] = self.direction;
     w[start + 0x12] = (w[start + 0x12] & ~4) | 8;

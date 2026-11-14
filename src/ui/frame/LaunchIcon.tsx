@@ -24,23 +24,44 @@ export const keepInside = (p: Point, icon: Size, screen: Size): Point => ({
 const HOME: Point = { x: 8, y: 8 }; // 바탕화면 왼쪽 위 첫 아이콘 자리
 const POS = 'vmv2.iconPos';
 
-/** 저장한 글(JSON)에서 아이콘 자리. 없거나 망가졌으면 첫 자리 */
-export function iconPos(saved: string | null): Point {
+/** 저장한 글(JSON)에서 아이콘 자리. 없거나 망가졌으면 home(기본은 왼쪽 위 첫 자리) */
+export function iconPos(saved: string | null, home: Point = HOME): Point {
   try {
     const p = JSON.parse(saved ?? 'null') as Partial<Point> | null;
     if (typeof p?.x === 'number' && typeof p.y === 'number') return { x: p.x, y: p.y };
   } catch {
     // 망가진 값
   }
-  return HOME;
+  return home;
 }
 
 /**
  * 바탕화면의 실행 아이콘(Win98: 마우스 한 번 클릭은 고르기, 더블클릭·Enter·Space로 실행). 브라우저는 사용자가 페이지를 누르기 전엔 소리를 막으므로
  * 게임을 이 아이콘으로 시작해 오프닝 첫 BGM부터 나게 한다. 터치·펜은 탭 한 번에 실행(clickAction). 끌어서 바탕화면 위로 옮길 수 있다(마지막 자리를 저장).
- * 골라짐은 상태(처음 켬, 바탕화면 다른 곳을 누르면 끔), 초점은 아무 데도 없을 때만 — active(마법사가 닫힘)가 될 때마다 — 준다
+ * 골라짐은 상태(처음 initiallySelected, 바탕화면 다른 곳이나 다른 아이콘을 누르면 끔), 초점은 autoFocus이고 아무 데도 없을 때만 — active(마법사가 닫힘)가 될 때마다 — 준다.
+ * 자리는 storageKey에 따로 둔다(원작 아이콘은 vmv2.iconPos, 확장판·에디터 아이콘은 제 키)
  */
-export function LaunchIcon({ icon, label, screen, active, onOpen }: { readonly icon: string; readonly label: string; readonly screen: Size; readonly active: boolean; readonly onOpen: () => void }) {
+export function LaunchIcon({
+  icon,
+  label,
+  screen,
+  active,
+  onOpen,
+  storageKey = POS,
+  home = HOME,
+  initiallySelected = true,
+  autoFocus = true,
+}: {
+  readonly icon: string;
+  readonly label: string;
+  readonly screen: Size;
+  readonly active: boolean;
+  readonly onOpen: () => void;
+  readonly storageKey?: string;
+  readonly home?: Point;
+  readonly initiallySelected?: boolean;
+  readonly autoFocus?: boolean;
+}) {
   const button = useRef<HTMLButtonElement>(null);
   const pointer = useRef<string | null>(null); // 이 클릭을 낸 누름의 pointerType(없으면 키보드·가상 클릭)
   const later = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -48,13 +69,13 @@ export function LaunchIcon({ icon, label, screen, active, onOpen }: { readonly i
   const dragged = useRef(false); // 끌었으면 이어지는 마우스·터치 클릭은 실행·고르기로 치지 않는다(clickAction)
   const [pos, setPos] = useState(() => {
     try {
-      return iconPos(localStorage.getItem(POS));
+      return iconPos(localStorage.getItem(storageKey), home);
     } catch {
-      return HOME; // 저장소를 못 쓰면 첫 자리
+      return home; // 저장소를 못 쓰면 첫 자리
     }
   });
   const [ghost, setGhost] = useState<Point | null>(null);
-  const [selected, setSelected] = useState(true);
+  const [selected, setSelected] = useState(initiallySelected);
   useEffect(() => () => clearTimeout(later.current ?? undefined), []);
   // 화면 크기를 줄이면 바탕화면 안으로(Win98도 해상도를 바꾸면 아이콘을 안으로 들인다)
   useEffect(() => {
@@ -62,11 +83,14 @@ export function LaunchIcon({ icon, label, screen, active, onOpen }: { readonly i
     if (b) setPos((p) => keepInside(p, { width: b.offsetWidth, height: b.offsetHeight }, screen));
   }, [screen.width, screen.height]);
   useEffect(() => {
-    if (active && (document.activeElement === null || document.activeElement === document.body)) button.current?.focus({ preventScroll: true });
+    if (autoFocus && active && (document.activeElement === null || document.activeElement === document.body)) button.current?.focus({ preventScroll: true });
   }, [active]);
   useEffect(() => {
-    // 바탕화면 빈 곳(.w98-screen 자체)을 누를 때만 끈다: 화면 막대·마법사·프레임 창을 눌러도 그대로(Win98)
-    const away = (e: globalThis.PointerEvent) => (e.target as Element | null)?.classList?.contains('w98-screen') && setSelected(false);
+    // 바탕화면 빈 곳(.w98-screen 자체)이나 다른 아이콘을 누를 때만 끈다: 화면 막대·마법사·프레임 창을 눌러도 그대로(Win98)
+    const away = (e: globalThis.PointerEvent) => {
+      const t = e.target as Element | null;
+      if (t?.classList?.contains('w98-screen') || (t?.closest?.('.w98-desktop-icon') && !button.current?.contains(t))) setSelected(false);
+    };
     document.addEventListener('pointerdown', away, { capture: true });
     return () => document.removeEventListener('pointerdown', away, { capture: true });
   }, []);
@@ -123,7 +147,7 @@ export function LaunchIcon({ icon, label, screen, active, onOpen }: { readonly i
           const to = keepInside(at, { width: e.currentTarget.offsetWidth, height: e.currentTarget.offsetHeight }, screen);
           setPos(to);
           try {
-            localStorage.setItem(POS, JSON.stringify(to)); // 놓을 때만: 화면을 줄여 안으로 들인 자리는 저장하지 않아 키우면 돌아온다
+            localStorage.setItem(storageKey, JSON.stringify(to)); // 놓을 때만: 화면을 줄여 안으로 들인 자리는 저장하지 않아 키우면 돌아온다
           } catch {
             // 저장소를 못 쓰면 이번에만
           }

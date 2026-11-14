@@ -44,9 +44,10 @@ TURN_SCREEN = (  # 시간 진행·차례 진행 안의 화면 함수. 블록은 
 )
 
 
-def start_free_battle(exe: bytes, map_index: int, masters=(0, 1), levels=(24, 24), ai: bool = False, edit=None) -> Booted:
+def start_free_battle(exe: bytes, map_index: int, masters=(0, 1), levels=(24, 24), ai: bool = False, edit=None, after_map=None) -> Booted:
     """ai가 참이면 맵별 AI 자료(0x44c8c3)를 대역으로 두지 않고 읽는다(CPU 생각 0x445b20을 부르는 픽스처).
-    edit(vm)은 마스터를 정한 뒤 전투 시작 전에 블록을 고친다(월드 장면의 편집·토글·조종·시간 제한)"""
+    edit(vm)은 마스터를 정한 뒤 전투 시작 전에 블록을 고친다(월드 장면의 편집·토글·조종·시간 제한).
+    after_map(vm)은 맵을 읽은 직후·전투 시작 전에 부른다(원래 격자 **0x483554를 고친 맵)"""
     vm = Booted(exe)
     for address in WINDOW_SETUP:
         vm.stub_function(address, 0, lambda vm: 0)
@@ -60,6 +61,8 @@ def start_free_battle(exe: bytes, map_index: int, masters=(0, 1), levels=(24, 24
         edit(vm)
     vm.set_u32(vm.u32(MAP_SELECTION), map_index)  # 맵 선택 화면이 하는 일
     assert vm.call(LOAD_MAP, map_index) == 1
+    if after_map:
+        after_map(vm)
     for address, (nargs, result) in GRAPHICS.items():
         if not (ai and address == LOAD_AI):
             vm.stub_function(address, nargs, lambda vm, *args, result=result: result)

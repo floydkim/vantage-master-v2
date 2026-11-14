@@ -56,13 +56,7 @@ export function loadUnitPages(art: BattleArt, state: GameState): void {
 export function drawBattle(art: BattleArt, state: GameState, view: View, overlay: UiOverlay = NO_OVERLAY, pool?: readonly Sprite[], half = false): Uint8Array {
   const grid = workGrid(art.map, state);
   loadUnitPages(art, state);
-  const key = grid.join(',');
-  if (art.terrainGrid !== key) {
-    art.terrain.clear();
-    art.terrainGrid = key;
-  }
-  let built = art.terrain.get(view.water);
-  if (!built) art.terrain.set(view.water, (built = terrainLists(art.sheet, art.map, grid, view.water)));
+  const built = terrainFor(art, grid, view.water);
   const lists = built.lists.map((l) => l.slice()); // 어둡게 하기·하늘·표시 객체가 목록을 고친다
   const open = built.open;
   const c = overlay.cursor;
@@ -75,6 +69,18 @@ export function drawBattle(art: BattleArt, state: GameState, view: View, overlay
   const units = pool ? [] : state.units.flatMap((u, slot) => (u ? [markUnit(unitSprite(art.map, grid, u, slot), slot, overlay)] : []));
   addSprites(lists, art.sprites, pool ?? [...units, ...markerSprites(art.map, grid, state, overlay)], blink);
   return drawField(art.sheet, art.tables, lists, half);
+}
+
+/** 작업 격자·물 프레임의 지형 목록(그림 자료에 붙들어 둠, 고치지 말 것) */
+export function terrainFor(art: BattleArt, grid: Uint16Array, water: number): { readonly lists: Lists; readonly open: Uint8Array } {
+  const key = grid.join(',');
+  if (art.terrainGrid !== key) {
+    art.terrain.clear();
+    art.terrainGrid = key;
+  }
+  let built = art.terrain.get(water);
+  if (!built) art.terrain.set(water, (built = terrainLists(art.sheet, art.map, grid, water)));
+  return built;
 }
 
 /** vmv2.exe 0x0040ee74: 확대를 x /2로 바꿀 때 반 시트를 채운다. palette는 그때의 논리 팔레트(logicalPalette), ui는 UI 페이지 출처,

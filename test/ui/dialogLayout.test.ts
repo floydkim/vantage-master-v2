@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { readDialog } from '../../src/formats/dialogs.ts';
 import { centerDialog, DIALOG_BASE, dialogKey, dialogLayout, fitPicture, placeDialog, stepValue } from '../../src/ui/frame/dialogLayout.ts';
+import { IDNO, IDYES, messageBox } from '../../src/ui/frame/messageBox.ts';
 import { WIN98 } from '../../src/ui/frame/frame.ts';
 import { exe } from './screenCases.ts';
 
@@ -43,6 +44,13 @@ it('Enter는 기본 단추(BS_DEFPUSHBUTTON, 없으면 IDOK), Esc는 IDCANCEL(�
   expect(dialogKey(readDialog(exe, 0x6f), 'Enter')).toBe(1); // 기본 단추 없음 → IDOK
   expect(dialogKey(readDialog(exe, 0x73), 'Escape')).toBe(2);
   expect(dialogKey(readDialog(exe, 0x73), 'a')).toBeNull();
+});
+
+it('Enter는 포커스가 간 누름 단추가 있으면 그 단추(Windows 대화 관리자: 포커스 단추가 기본 단추가 된다)', () => {
+  const box = messageBox('t', '지울까요?', [{ id: IDYES, text: '예' }, { id: IDNO, text: '아니요' }]);
+  expect(dialogKey(box, 'Enter')).toBe(IDYES); // 포커스 없음: 기본 단추
+  expect(dialogKey(box, 'Enter', IDNO)).toBe(IDNO);
+  expect(dialogKey(box, 'Escape', IDYES)).toBe(2);
 });
 
 it('템플릿 (0, 0) 대화 상자는 클라이언트 왼쪽 위가 부모 클라이언트 원점에, 화면 밖이면 안으로(DS_CENTER 없음)', () => {

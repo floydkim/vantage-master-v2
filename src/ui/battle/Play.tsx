@@ -22,6 +22,7 @@ import { GameDataDialog, LeaveWorldDialog } from './GameDataDialog.tsx';
 import { gameDataBlock, savedPlaces, worldFromGameData } from './gameData.ts';
 import { type GameSetup, seedFromClock } from './game.ts';
 import { language, loadOriginal, type Original } from './original.ts';
+import { hangulGlyphs, setHangul } from '../../i18n/hangul.ts';
 import { detectOrigin, type Origin } from '../../originals/source.ts';
 import { idbStore } from '../../originals/store.ts';
 import { SetupWizard } from '../setup/SetupWizard.tsx';
@@ -34,6 +35,20 @@ import { afterBattle, titlePrompt } from '../world/scenarioFlow.ts';
 import { titleBase } from '../master/makeMaster.ts';
 import { loadTitleArt } from '../title/titleArt.ts';
 import { readScenario, readScenarioData, type ScenarioMode, scenarioBlock } from '../../engine/scenario.ts';
+import { ExApp } from '../../extended/ExApp.tsx';
+import { MapEditor } from '../../extended/editor/MapEditor.tsx';
+import { badgedIcon } from '../../extended/icons.ts';
+import { type CustomMap, readMapLink } from '../../extended/customMap.ts';
+import { loadMap } from '../../formats/mapData.ts';
+
+/** 바탕화면 아이콘으로 여는 앱(설계 2026-11-11 §3): 원작, 확장판, 맵 에디터 */
+type App = 'original' | 'ex' | 'editor';
+interface Badges {
+  readonly ex: string;
+  readonly editor: string;
+  readonly exSmall: string;
+  readonly editorSmall: string;
+}
 
 // 원작은 시작 때 한 번 시드를 두고(0x452ecf) 판을 넘어 난수 상태를 이어 간다
 const APP_SEED = seedFromClock(new Date());
@@ -60,6 +75,7 @@ export interface Panes {
 }
 
 const CLOSE_CONFIRM = '게임을 끝내고 바탕 화면으로 돌아갈까요? 저장하지 않은 진행은 사라질 수 있습니다.';
+const ICON_STEP = 96; // 바탕화면 아이콘 세로 간격: 그림 32px + 이름 세 줄(줄마다 15px) ≈ 84px에 틈
 
 /** #play: 가상 화면 안의 원작 프레임. 타이틀(장면 1: FALCOM.AVI·오프닝·메뉴) → 월드 장면(장면 3) → 전투(4)·결과 창(5) → 월드 */
 export function Play() {
@@ -86,6 +102,7 @@ export function Play() {
   const [opts, setOpts] = useState(readOptions);
   const pattern: ThinkingPattern = opts.options & OPT.noGuard ? 'noGuard' : 'standard';
   const [optionDialog, setOptionDialog] = useState<OptionDialog | null>(null); // 모달: 열린 동안 월드·전투 콜백이 멈춘다
+  const [exScene, setExScene] = useState<number>(SCENE.world); // 확장판이 Customize·Sound를 열 때의 장면
   const [savingGameData, setSavingGameData] = useState(false); // Save GameData(0x441aea) 대화 상자 0x78
   const [leavingWorld, setLeavingWorld] = useState(false); // 시나리오 월드 → 타이틀의 묻기(0x451bbb(1) → 0x42e92b)
   const [scene, setScene] = useState<number>(SCENE.battle); // 전투 4 → 결과 창 5
@@ -98,8 +115,14 @@ export function Play() {
   const store = useMemo(() => idbStore(), []);
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [wizard, setWizard] = useState(false);
-  const [launched, setLaunched] = useState(false); // 바탕화면 아이콘으로 실행하기 전(사용자가 눌러야 브라우저가 소리를 낸다)
+  const [app, setApp] = useState<App | null>(null); // 바탕화면 아이콘으로 연 앱. 열기 전(사용자가 눌러야 브라우저가 소리를 낸다)은 null
+  const [badges, setBadges] = useState<Badges | null>(null); // 확장판·에디터 아이콘(원작 아이콘 + 표식)
+  const [exStart, setExStart] = useState<{ readonly map: CustomMap | null; readonly error: string | null; readonly label: string }>({ map: null, error: null, label: '받은 맵' }); // 확장판을 열 때 골라 둘 맵(링크·시험 플레이)
   const [devices, setDevices] = useState(() => bgmDevices(null)); // 쓸 수 있는 BGM 장치(Sound 대화 상자 라디오 차례)
+  // 확장판 열기. 영문판(원문)은 2바이트 글리프가 장 사이 장면의 일본어(Shift-JIS)용이라 확장판의 우리 한국어(CP949, 내 맵 이름·도움말·이름표)가 빈칸이다.
+  // 확장판에는 장면이 없고 원작 글은 영문(1바이트, 대화 상자에 Latin-1 기호 없음)이라 우리 번역과 같은 설정(한글 글리프·CP949 글, 영문판 배치)으로 바꾼다.
+  // 확장판을 닫으면 페이지를 다시 연다
+  const openEx = () => void (language() === 'original' ? hangulGlyphs().then((g) => setHangul(g, false)) : Promise.resolve()).then(() => setApp('ex'));
   useEffect(() => {
     void detectOrigin(store).then((o) => {
       setOrigin(o);
@@ -133,6 +156,30 @@ export function Play() {
     if ((opts.options & OPT.bgm) !== 0 && (opts.device === 1 || opts.device === 2)) midi.prefetch(); // 사운드폰트(32MB)를 첫 곡 전에 받기 시작
     if (import.meta.env.DEV) (window as unknown as { __vmv2Bgm?: Bgm }).__vmv2Bgm = bgm; // 브라우저 확인용
     return { icon: iconUrl(original.exe), launchIcon: iconUrl(original.exe, 32), menu: readMenu(original.exe, 0x66), sound: new Sound(original.exe, webPlayer(original.dat13)), bgm };
+  }, [original]);
+  useEffect(() => {
+    if (!chrome) return;
+    let alive = true;
+    void Promise.all([badgedIcon(chrome.launchIcon, 'ex'), badgedIcon(chrome.launchIcon, 'editor'), badgedIcon(chrome.icon, 'ex'), badgedIcon(chrome.icon, 'editor')]).then(
+      ([ex, editor, exSmall, editorSmall]) => alive && setBadges({ ex, editor, exSmall, editorSmall }),
+      () => undefined, // 그리지 못하면 원작 아이콘만
+    );
+    return () => {
+      alive = false;
+    };
+  }, [chrome]);
+  // 맵 링크(#map=…)로 열면 확장판을 그 맵으로 연다(설계 §4.3). 주소의 링크는 지운다(다시 열 때 또 열리지 않게)
+  useEffect(() => {
+    if (!original || !location.hash.startsWith('#map=')) return;
+    const hash = location.hash;
+    history.replaceState(null, '', location.pathname + location.search);
+    // 다 읽은 뒤 연다(준비 화면은 처음 받은 맵을 골라 둔다)
+    readMapLink(hash, (i) => loadMap(original.exe, original.read, i))
+      .then(
+        (map) => setExStart({ map, error: null, label: '받은 맵' }),
+        (e: unknown) => setExStart({ map: null, error: `링크의 맵을 열지 못했습니다: ${e instanceof Error ? e.message : String(e)}`, label: '받은 맵' }),
+      )
+      .then(openEx);
   }, [original]);
   useEffect(() => {
     if (chrome) chrome.sound.effects = (opts.options & OPT.effects) !== 0; // 대화 상자가 닫힌 뒤 적용(OK 소리는 옛 비트)
@@ -185,10 +232,41 @@ export function Play() {
     else if (id === 0x9c7f) setPanes((p) => ({ ...p, arranged: p.arranged + 1 }));
   };
   return (
-    <Desktop noKorean={language() === 'ko' && !original.korean} fixes={original.korean} running={launched} onOriginals={origin === 'stored' ? () => setWizard(true) : undefined}>
+    <Desktop noKorean={language() === 'ko' && !original.korean} fixes={original.korean} running={app !== null} onOriginals={origin === 'stored' ? () => setWizard(true) : undefined}>
       {(screen) => (
         <>
-        {launched ? (
+        {app === 'ex' && badges ? (
+          <ExApp
+            original={original}
+            sound={chrome.sound}
+            bgm={chrome.bgm}
+            options={opts.options}
+            pattern={pattern}
+            icon={badges.exSmall}
+            battleIcon={chrome.icon}
+            screen={screen}
+            modal={optionDialog !== null}
+            onOptions={(which, s) => {
+              setExScene(s);
+              setOptionDialog(which);
+            }}
+            initialMap={exStart.map}
+            linkError={exStart.error}
+            initialLabel={exStart.label}
+            onClose={() => location.reload()}
+          />
+        ) : app === 'editor' && badges ? (
+          <MapEditor
+            original={original}
+            icon={badges.editorSmall}
+            screen={screen}
+            onTestPlay={(map) => {
+              setExStart({ map, error: null, label: '시험할 맵' });
+              openEx();
+            }}
+            onClose={() => location.reload()}
+          />
+        ) : app === 'original' ? (
         <FrameWindow title={frameTitle(original.exe, ctx)} icon={chrome.icon} menu={chrome.menu} flags={flags} onCommand={command} onClose={closeGame} screen={screen} metrics={WIN98}>
           {(client) =>
             setup ? (
@@ -349,7 +427,15 @@ export function Play() {
           }
         </FrameWindow>
         ) : (
-          <LaunchIcon icon={chrome.launchIcon} label="Vantage Master V2" screen={screen} active={!wizard} onOpen={() => setLaunched(true)} />
+          <>
+            <LaunchIcon icon={chrome.launchIcon} label="Vantage Master V2" screen={screen} active={!wizard} onOpen={() => setApp('original')} />
+            {badges && (
+              <>
+                <LaunchIcon icon={badges.ex} label="Vantage Master V2 EX" screen={screen} active={!wizard} onOpen={openEx} storageKey="vmv2.iconPos.ex" home={{ x: 8, y: 8 + ICON_STEP }} initiallySelected={false} autoFocus={false} />
+                <LaunchIcon icon={badges.editor} label="VM2 맵 에디터" screen={screen} active={!wizard} onOpen={() => setApp('editor')} storageKey="vmv2.iconPos.editor" home={{ x: 8, y: 8 + 2 * ICON_STEP }} initiallySelected={false} autoFocus={false} />
+              </>
+            )}
+          </>
         )}
         {savingGameData && world && (
           <GameDataDialog
@@ -379,7 +465,7 @@ export function Play() {
             options={opts.options}
             device={opts.device}
             devices={devices}
-            scene={ctx.scene}
+            scene={app === 'ex' ? exScene : ctx.scene}
             sound={chrome.sound}
             onClose={(next) => {
               setOptionDialog(null);

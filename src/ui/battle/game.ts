@@ -9,6 +9,8 @@ import type { Command } from '../../engine/command.ts';
 import { type GameState, unitOf } from '../../engine/state.ts';
 import type { TurnStep } from '../../engine/rules/turn.ts';
 import { startTurn, type StrikeRecord, type TurnResult } from '../../engine/turn.ts';
+import type { MapAi } from '../../formats/mapAi.ts';
+import type { GameMap } from '../../formats/mapData.ts';
 import { type Session, startInput, type Step } from './session.ts';
 
 const HUMAN = 0;
@@ -18,6 +20,8 @@ export interface GameSetup {
   /** 월드 장면에서 정한 진영 레코드·조종·시간 제한 */
   readonly battle: FreeBattleSetup;
   readonly pattern: ThinkingPattern;
+  /** 확장판의 내 맵: 있으면 map 번호(바탕 맵) 대신 이 맵과 AI 표로 싸운다. label은 정보창 이름표(바이트 글, 바탕 맵의 시나리오 장 대신) */
+  readonly custom?: { readonly map: GameMap; readonly mapAi: MapAi; readonly label?: string };
 }
 
 export interface Game {

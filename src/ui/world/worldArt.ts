@@ -54,6 +54,12 @@ export interface WorldArt {
   readonly loaded: number[];
 }
 
+/** 원작 맵 점 52개(0x4759f8: i32 x, y) */
+export function readWorldPoints(exe: ExeImage): WorldPoints {
+  const v = new DataView(exe.read(POINTS, MAP_COUNT * 8).buffer);
+  return Array.from({ length: MAP_COUNT }, (_, i) => [v.getInt32(i * 8, true), v.getInt32(i * 8 + 4, true)] as const);
+}
+
 const shift38 = (b: Uint8Array) => b.map((v) => (v >= 0x38 && v <= 0x3b ? v + SHIFT : v));
 
 /** vmv2.exe 0x004516f4: 월드 장면 그림 재료 */
@@ -61,7 +67,6 @@ export function loadWorldArt(exe: ExeImage, read: ReadAny): WorldArt {
   const chips = new Uint8Array((UNIT_PAGES[1] + 0x10) * 16 * CHIP);
   for (const [id, page] of PAGES) chips.set(read(id), page * 16 * CHIP);
   const layout = read(LAYOUT_SET0);
-  const v = new DataView(exe.read(POINTS, MAP_COUNT * 8).buffer);
   return {
     exe,
     read,
@@ -73,7 +78,7 @@ export function loadWorldArt(exe: ExeImage, read: ReadAny): WorldArt {
     portrait: new Uint16Array(layout.buffer.slice(layout.byteOffset + PORTRAIT_POSE * 0x40, layout.byteOffset + PORTRAIT_POSE * 0x40 + 0x40)),
     dim: exe.read(u32(exe, 0x473bb4 + 4), 256),
     glyphs: readGlyphs(read),
-    points: Array.from({ length: MAP_COUNT }, (_, i) => [v.getInt32(i * 8, true), v.getInt32(i * 8 + 4, true)] as const),
+    points: readWorldPoints(exe),
     natialNames: readNatialTable(exe).map((n) => n.name),
     actionNames: readActionNames(exe),
     loaded: [-1, -1],
@@ -103,11 +108,19 @@ const plain = (out: Uint8Array, width: number, art: WorldArt, x: number, y: numb
 const MODE_LABELS = [0x475d28, 0x475d40, 0x475d58];
 const FREE_LABEL = 0x475d14;
 
-/** vmv2.exe 0x00452175: 지도, 모드 이름(프리 0x475d14, 시나리오 모드 0x475d28·0x475d40·0x475d58), 맵 점(고른 것 0xa0, 마우스 위 0x88, 그 밖 0x80 + 프레임; 깬 맵 0xa8·0x68·0x60) */
-export function worldImage(art: WorldArt, flags: readonly number[], selected: number, hover: number, frame: number, mode: number | null = null): Uint8Array {
+/** 지도 위 맵 점(가운데 x, y) */
+export type WorldPoints = readonly (readonly [number, number])[];
+
+/** vmv2.exe 0x00452175: 지도, 모드 이름(프리 0x475d14, 시나리오 모드 0x475d28·0x475d40·0x475d58), 맵 점(고른 것 0xa0, 마우스 위 0x88, 그 밖 0x80 + 프레임; 깬 맵 0xa8·0x68·0x60).
+ *  points는 확장판의 맵 묶음(원작 52개 점 대신) */
+export function worldImage(art: WorldArt, flags: readonly number[], selected: number, hover: number, frame: number, mode: number | null = null, points: WorldPoints = art.points): Uint8Array {
   const out = art.map.slice();
   shadowed(out, WORLD_W, art, 296, 460, art.exe.cString(mode === null ? FREE_LABEL : MODE_LABELS[mode]));
-  art.points.forEach(([x, y], i) => {
+  // 고른 맵은 맨 나중에(확장판 내 맵 점은 겹칠 수 있다. 원작 점은 겹치지 않아 차례와 상관없다)
+  const order = [...points.keys()].filter((i) => i !== selected);
+  if (selected >= 0 && selected < points.length) order.push(selected);
+  order.forEach((i) => {
+    const [x, y] = points[i];
     const f = flags[i];
     if (!f) return;
     const base = f === 1 ? (selected === i ? 0xa0 : hover === i ? 0x88 : 0x80) : selected === i ? 0xa8 : hover === i ? 0x68 : 0x60;
@@ -117,9 +130,12 @@ export function worldImage(art: WorldArt, flags: readonly number[], selected: nu
   return out;
 }
 
-/** vmv2.exe 0x00452385: 점 가운데 ±8(16 × 16)의 첫 맵, 없으면 −1 */
-export function worldHit(art: WorldArt, flags: readonly number[], x: number, y: number): number {
-  return art.points.findIndex(([px, py], i) => flags[i] !== 0 && x >= px - 8 && x < px + 8 && y >= py - 8 && y < py + 8);
+/** vmv2.exe 0x00452385: 점 가운데 ±8(16 × 16)의 첫 맵, 없으면 −1. 확장판: points(맵 묶음의 점), after(겹친 점에서 고른 맵 다음 것을 돌아가며) */
+export function worldHit(art: WorldArt, flags: readonly number[], x: number, y: number, points: WorldPoints = art.points, after = -1): number {
+  const hits = points.flatMap(([px, py], i) => (flags[i] !== 0 && x >= px - 8 && x < px + 8 && y >= py - 8 && y < py + 8 ? [i] : []));
+  if (!hits.length) return -1;
+  const k = hits.indexOf(after);
+  return k < 0 ? hits[0] : hits[(k + 1) % hits.length];
 }
 
 export interface MapInfoView {
@@ -131,16 +147,21 @@ export interface MapInfoView {
   readonly cleared?: boolean;
   /** 시나리오: 깨면 받는 아이템(0x42da6c, 0x468d60 번호), −1·없음이면 안 그림 */
   readonly reward?: number;
+  /** 확장판 내 맵: 이름표(원작은 readMapLabel, 표 0x475be0) 대신 그릴 글 */
+  readonly label?: string;
 }
 
-/** vmv2.exe 0x00429eec: 바탕, 미리보기(DATA10 0xad + 맵 × 2, 위 168줄), 맵 이름·이름표·시작 시각·밝기, READY/FIGHT, 시간 제한 단추 */
-export function mapInfoImage(art: WorldArt, map: GameMap, preview: Uint8Array, view: MapInfoView): Uint8Array {
+/** 맵 정보 창 미리보기 자리(왼쪽 위 24, 44의 260 × 168) */
+export const PREVIEW = { x: 24, y: 44, w: 260, h: 168 } as const;
+
+/** vmv2.exe 0x00429eec: 바탕, 미리보기(DATA10 0xad + 맵 × 2, 위 168줄), 맵 이름·이름표·시작 시각·밝기, READY/FIGHT, 시간 제한 단추. preview가 null이면(확장판 내 맵) 그 자리는 바탕 그대로 */
+export function mapInfoImage(art: WorldArt, map: GameMap, preview: Uint8Array | null, view: MapInfoView): Uint8Array {
   const out = art.mapInfo.slice();
-  for (let r = 0; r < 168; r++) out.set(preview.subarray(r * 260, r * 260 + 260), (44 + r) * MAP_INFO_W + 24);
+  if (preview) for (let r = 0; r < PREVIEW.h; r++) out.set(preview.subarray(r * PREVIEW.w, (r + 1) * PREVIEW.w), (PREVIEW.y + r) * MAP_INFO_W + PREVIEW.x);
   if (view.cleared) for (let i = 0; i < out.length; i++) if (art.cover[i] !== TRANSPARENT) out[i] = art.cover[i];
   const start = new DataView(map.struct.buffer, map.struct.byteOffset).getInt32(0x3c, true);
   shadowed(out, MAP_INFO_W, art, 24, 24, map.header.name);
-  shadowed(out, MAP_INFO_W, art, 216, 24, readMapLabel(art.exe, map.index));
+  shadowed(out, MAP_INFO_W, art, 216, 24, view.label ?? readMapLabel(art.exe, map.index));
   shadowed(out, MAP_INFO_W, art, 24, 220, formatC('%*d', 2, Math.trunc(start / 60)));
   shadowed(out, MAP_INFO_W, art, 48, 220, formatC(art.exe.cString(0x468c44), start % 60));
   shadowed(out, MAP_INFO_W, art, 80, 220, art.exe.cString(map.header.lightChanges ? 0x468c4c : u32(art.exe, 0x468b84 + map.header.fixedLight * 4)));

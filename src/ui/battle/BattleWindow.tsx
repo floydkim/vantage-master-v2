@@ -16,7 +16,7 @@ import { loadMap } from '../../formats/mapData.ts';
 import { readFreeModeNames, readMasterTable } from '../../formats/masterTable.ts';
 import type { Light } from '../../formats/natialTable.ts';
 import { u32 } from './attack.ts';
-import { aiData } from './data.ts';
+import { aiData, engineData } from './data.ts';
 import {
   infoRadios, type InfoTexts, LIGHT_RADIOS, MAGIC_H, MAGIC_W, magicInfo, magicPicture, MASTER_PAGE, masterInfo, NATIAL_PAGE, natialInfo, PORTRAIT_SHOWN, PORTRAIT_W, readInfoTables, unitPortrait,
 } from './infoDialogs.ts';
@@ -140,6 +140,7 @@ export function BattleWindow({
   onExit,
   resume = null,
   places,
+  saves = true,
 }: {
   readonly original: Original;
   readonly setup: GameSetup;
@@ -166,11 +167,13 @@ export function BattleWindow({
   /** 판을 마친다: 이어 갈 난수 상태와 갈 곳(전장 창 닫기·Turn of World Map·결과 창 END → 월드 0x44fd31, Turn to Title → 타이틀 0x425fa0) */
   /** result: 결과 창에서 월드로 갈 때(0x408034) 이긴 진영·통계 자료·결과 창 팔레트(시나리오 진행과 장면 창 base) */
   readonly onExit: (seed: number, to: 'world' | 'title', places: WindowPlaces, result?: BattleOutcome) => void;
+  /** 거짓이면 자동 저장(SV080)·이어 하기 저장을 쓰지도 지우지도 않는다(확장판: 원작 저장 슬롯을 건드리지 않음). 닫기는 '저장할 수 없음, 그만둘까요'로 */
+  readonly saves?: boolean;
 }) {
   const { exe, read, dat10 } = original;
-  const map = useMemo(() => loadMap(exe, read, setup.map), [exe, read, setup.map]);
+  const map = useMemo(() => setup.custom?.map ?? loadMap(exe, read, setup.map), [exe, read, setup.map, setup.custom]);
   useEffect(() => onMusic(battleTrack(map)), []); // 0x4017a2·0x401899 → 0x401a0c
-  const data = useMemo(() => aiData(exe, read, map, dat10), [exe, read, map, dat10]);
+  const data = useMemo(() => (setup.custom ? { ...engineData(exe, read, map), mapAi: setup.custom.mapAi } : aiData(exe, read, map, dat10)), [exe, read, map, dat10, setup.custom]);
   const art = useMemo(() => loadBattleArt(exe, read, map), [exe, read, map]);
   const labels = useMemo(() => menuLabels(exe), [exe]);
   const unitLabels = useMemo(() => {
@@ -457,7 +460,7 @@ export function BattleWindow({
     uiSource.current = 'markers';
     // 자동 저장(0x40546d → 0x442045): 사람·CPU 모든 차례, 지형 효과를 준 직후 주체가 살았을 때 SV080(식별값 1)
     if (resumedTurn.current) resumedTurn.current = false;
-    else writeSave(AUTOSAVE_FILE, encodeSaveFile(continueBlock(withTime(game.result.state), windowPlaces(), AUTOSAVE_ID)));
+    else if (saves) writeSave(AUTOSAVE_FILE, encodeSaveFile(continueBlock(withTime(game.result.state), windowPlaces(), AUTOSAVE_ID)));
     stage.startTurn({ x: u.x, y: u.y });
     if (game.session) {
       sound.call(['ui', 5]); // 사람 입력 시작(0x4055cf)
@@ -642,7 +645,7 @@ export function BattleWindow({
       const view: StatusView = { state, cursor: infoCell, unit: unit >= 0 ? unit : null, water: stage.water, time: timeView() };
       statusView.current = view;
       if (statusWindow.current) statusWindow.current.update({ ...view, pose: view.unit !== null ? stage.poseOf(view.unit) : undefined });
-      else statusWindow.current = new StatusWindow({ exe, read, art, data, mapLabel: readMapLabel(exe, setup.map) }, view);
+      else statusWindow.current = new StatusWindow({ exe, read, art, data, mapLabel: setup.custom?.label ?? readMapLabel(exe, setup.map) }, view);
       ctx.putImageData(new ImageData(toRgba(statusWindow.current.image, battleColors(art, state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, STATUS_H), 0, 0);
     });
   }, [shown, infoCell, art, data, exe, read, setup.map, run]);
@@ -798,12 +801,12 @@ export function BattleWindow({
   const popupHidden = stack.some((d) => !centered(d.kind));
   // 전장 창 닫기·Turn to Title(0x401bd8): 저장할 수 있으면(0x407823: 사람 입력 세션, 걷기·연출 중이 아님) 대화 상자 0x84(Save·Surrender·Cancel),
   // 아니면 ABORT_QUESTION(예/아니오)
-  const canSave = () => session !== null && !walking && !over.current;
+  const canSave = () => saves && session !== null && !walking && !over.current;
   const askClose = () => !dialog && setStack([{ kind: canSave() ? 'close' : 'abort' }]);
   // 전투를 끝내고 나간다(0x401bd8 정리: 자동 저장 SV080을 지운다)
   const exitTo = useRef<'world' | 'title'>('world'); // 닫기를 부른 곳(전장 창 X는 월드)
   const leave = () => {
-    deleteSave(AUTOSAVE_FILE);
+    if (saves) deleteSave(AUTOSAVE_FILE);
     onExit(game.memory.seed, exitTo.current, windowPlaces());
   };
   // vmv2.exe 0x00441e36: 고른 칸에 저장(덮어쓰기 확인 없음). 쓰면 전투가 끝나고, 못 쓰면 "Writing failed." 뒤 전투로
@@ -828,7 +831,7 @@ export function BattleWindow({
 
   // 전투 끝(0x401ec3): 마지막 상태를 그린 뒤 알림판, 닫히면 전장·정보·미니맵 창을 닫고 도움말 문구를 비운 뒤 결과 창(0x40216b → 0x401bd8(0) → 0x407d43)
   const finish = (winner: number, state: GameState, won: boolean) => {
-    deleteSave(AUTOSAVE_FILE); // 0x40216b → 0x401bd8(0) → 0x44206d
+    if (saves) deleteSave(AUTOSAVE_FILE); // 0x40216b → 0x401bd8(0) → 0x44206d
     setStack([]);
     setMenuAt(null);
     setStatus('');
