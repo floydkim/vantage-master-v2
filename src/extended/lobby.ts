@@ -1,7 +1,7 @@
 // 확장판 월드 장면(원작 프리배틀)의 고름을 전투 설정으로 바꾼다. 내 맵은 바탕 맵에 덮은 GameMap과 그 맵에서 계산한 AI 표(0x44c5a2)를 넘긴다
 import { buildMapAi } from '../ai/buildMapAi.ts';
 import type { ThinkingPattern } from '../ai/think.ts';
-import { type FreeBattleSetup, startFreeBattle } from '../engine/battleStart.ts';
+import { type BattleData, extraStarts, type FreeBattleSetup, freeModeSide, startFreeBattle } from '../engine/battleStart.ts';
 import { type GameMap, loadMap } from '../formats/mapData.ts';
 import { readFreeModeNames, readMasterTable } from '../formats/masterTable.ts';
 import { readTerrainTables } from '../formats/terrainTable.ts';
@@ -27,14 +27,43 @@ export interface LobbyChoice {
 export function lobbySetup(choice: LobbyChoice, original: Pick<Original, 'exe' | 'read'>, pattern: ThinkingPattern): GameSetup | { readonly problems: string[] } {
   const { exe, read } = original;
   const { battle } = choice;
-  if (choice.map.kind === 'original') return { map: choice.map.index, battle, pattern };
+  const terrain = readTerrainTables(exe);
+  // 확장판 1:N: 늘어난 CPU를 놓을 칸이 있어야 한다(설계 2026-11-15 §2)
+  const placed = (map: GameMap) => {
+    try {
+      extraStarts(terrain, map, battle.sides.length - 2);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const crowded = { problems: ['CPU를 놓을 칸이 없습니다.'] };
+  if (choice.map.kind === 'original') return placed(loadMap(exe, read, choice.map.index)) ? { map: choice.map.index, battle, pattern } : crowded;
   const m = choice.map.map;
   const map = toGameMap(loadMap(exe, read, m.base), m);
-  const problems = mapProblems(map, m, readTerrainTables(exe));
+  const problems = mapProblems(map, m, terrain);
   if (problems.length) return { problems };
+  if (!placed(map)) return crowded;
   const data = engineData(exe, read, map);
-  const mapAi = buildMapAi(data, startFreeBattle({ masters: readMasterTable(exe), oa: data.oa, names: readFreeModeNames(exe) }, map, battle));
+  // 1:N도 AI 표는 원작처럼 마스터 둘만 둔 시작 상태로(같은 맵이면 1:1과 같은 표)
+  const two = { ...battle, sides: battle.sides.slice(0, 2), controllers: battle.controllers.slice(0, 2) };
+  const mapAi = buildMapAi(data, startFreeBattle({ masters: readMasterTable(exe), oa: data.oa, names: readFreeModeNames(exe), terrain }, map, two));
   return { map: m.base, battle, pattern, custom: { map, mapAi, label: CUSTOM_LABEL } };
+}
+
+/** 확장판 대전 메뉴(1:1·1:2·1:3): 진영 수를 CPU 수 + 1로. 늘린 진영 k ≥ 2는 진영 1 다음 마스터(마스터 수로 돎)·같은 레벨의 프리 모드 레코드,
+ *  이름은 그 마스터의 표준 이름(readMasterNames, 편집 대화 상자가 마스터를 바꿀 때와 같음), 조종 CPU */
+export function withCpuCount<T extends FreeBattleSetup>(settings: T, cpus: 1 | 2 | 3, data: Pick<BattleData, 'masters' | 'names'> & { readonly masterNames: readonly string[] }): T {
+  const n = cpus + 1;
+  if (settings.sides.length === n) return settings;
+  const one = settings.sides[1];
+  const added = (k: number) => {
+    const master = (one.master + k - 1) % data.masters.length;
+    return { ...freeModeSide(data, 1, { master, level: one.level }), name: data.masterNames[master] };
+  };
+  const sides = Array.from({ length: n }, (_, k) => settings.sides[k] ?? added(k));
+  // 1:N이면 진영 1~N은 CPU로 고정(1:1에서 진영 1을 사람으로 둔 것도), 1:1로 돌아가면 그 조종 그대로
+  return { ...settings, sides, controllers: sides.map((_, k) => (k === 0 || n === 2 ? (settings.controllers[k] ?? 1) : 1)) };
 }
 
 /** 확장판 월드 창 맵 묶음의 맵 하나 */

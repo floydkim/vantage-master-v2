@@ -3,7 +3,7 @@
 import { apply } from '../engine/apply.ts';
 import type { Command } from '../engine/command.ts';
 import { natialOf } from '../engine/rules/summon.ts';
-import { type GameState, MASTERS, unitOf } from '../engine/state.ts';
+import { type GameState, isMaster, unitOf } from '../engine/state.ts';
 import type { TurnStep } from '../engine/rules/turn.ts';
 import type { StrikeRecord, TurnResult } from '../engine/turn.ts';
 import { type AiMemory, cpuCommand, type ThinkingPattern } from './think.ts';
@@ -18,7 +18,7 @@ export function memoryAfterApply(data: AiData, before: GameState, after: GameSta
   const weights = after.units.map((u, i) => {
     if (!u) return null;
     if (before.units[i]) return memory.weights[i] ?? null; // 한 번의 apply 안에서는 비운 칸을 소환이 다시 쓰지 않는다(소환이 쓰러짐 정리보다 먼저)
-    if (i < MASTERS) throw new Error(`마스터 칸 ${i}이 새로 생겼습니다`);
+    if (isMaster(after, i)) throw new Error(`마스터 칸 ${i}이 새로 생겼습니다`);
     const w = natialOf(data.natials, u.type).aiWeight;
     return { w60: w, w64: w };
   });

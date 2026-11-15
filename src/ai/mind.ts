@@ -49,19 +49,16 @@ export class Mind {
   /** 0x4cefe8[진영] */
   readonly threats: readonly number[];
   /** 0x4cd854[진영]: 진영 네이티얼이 가진 마법 MP 합 */
-  readonly spellMp = [0, 0];
+  readonly spellMp: number[];
   /** 0x4cd890[진영]: 지켜 둘 MP(가장 비싼 소환 + 마법 MP 합, 최대 MP까지) */
-  readonly reserveMp = [0, 0];
+  readonly reserveMp: number[];
   /** 0x4cd8c8[진영 × 25 + 종류]: 소환 값 */
-  readonly summonValue = new Int32Array(2 * SIDE_TYPES);
+  readonly summonValue: Int32Array;
   /** 0x4cd8b8·0x4cd8bc[진영]: 상대 유닛의 평균 2배 좌표(x × 2 + (y & 1), y × 2) */
-  readonly rivalCenter = [
-    { x: 0, y: 0 },
-    { x: 0, y: 0 },
-  ];
+  readonly rivalCenter: { x: number; y: number }[];
   /** 0x4cd990·0x4eaca4[진영 × 24 + 순위]: 소환 순위(종류, 값) */
-  readonly rankType = new Int32Array(2 * RANKS);
-  readonly rankValue = new Int32Array(2 * RANKS);
+  readonly rankType: Int32Array;
+  readonly rankValue: Int32Array;
   /** 0x4cd89c[마법 칸]: 범위 마법의 가장 좋은 칸 값 */
   readonly areaBest = new Int32Array(SPELL_SLOTS);
   /** 0x4cd868: 결정 */
@@ -79,7 +76,14 @@ export class Mind {
     this.candidateLimit = actor.natial ? NATIAL_CANDIDATES : MASTER_CANDIDATES;
     this.seed = seed;
     this.scores = scores;
-    this.rivalScores = [scores[1], scores[0]];
+    this.rivalScores = scores.map((_, s) => scores[world.enemy(s)]);
+    const sides = world.sides.length;
+    this.spellMp = new Array(sides).fill(0);
+    this.reserveMp = new Array(sides).fill(0);
+    this.summonValue = new Int32Array(sides * SIDE_TYPES);
+    this.rivalCenter = Array.from({ length: sides }, () => ({ x: 0, y: 0 }));
+    this.rankType = new Int32Array(sides * RANKS);
+    this.rankValue = new Int32Array(sides * RANKS);
     this.threats = threats;
   }
 

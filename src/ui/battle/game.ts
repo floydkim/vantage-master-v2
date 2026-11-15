@@ -43,7 +43,7 @@ const withSession = (g: Game): Game => ({ ...g, session: 'winner' in g.result ||
 
 /** 새 전투(진영 0 사람·1 CPU, 0x450ed7)의 첫 차례. seed는 CPU 생각의 난수 상태 */
 export function startGame(data: AiData, battle: BattleData, setup: GameSetup, seed: number): Game {
-  const result = startTurn(data, startFreeBattle(battle, data.map, setup.battle));
+  const result = startTurn(data, startFreeBattle({ ...battle, terrain: data.terrain }, data.map, setup.battle)); // 지형 표: 확장판 1:N의 늘어난 CPU 시작 칸
   return withSession({ data, pattern: setup.pattern, result, memory: initialMemory(data, result.state, seed), session: null });
 }
 

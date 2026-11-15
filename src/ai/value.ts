@@ -5,6 +5,7 @@ import { type Ground, hexDistance, inArea, inRange, type Sight } from '../engine
 import { GRID } from '../engine/rules/terrain.ts';
 import { idiv, type Mind, sar } from './mind.ts';
 import type { SimUnit, World } from './world.ts';
+import { team } from '../engine/rules/team.ts';
 
 const CURVE = 0x45f68c;
 const HEAL_CURVE = 0x45f6a0;
@@ -140,7 +141,7 @@ export function threatTo(m: Mind, t: SimUnit): number {
   let sum = 0;
   let weights = 0;
   for (const u of m.world.units) {
-    if (!u || u.temp || u.side === t.side || !u.natial) continue;
+    if (!u || u.temp || team(u.side) === team(t.side) || !u.natial) continue;
     let best = actionValue(m, u, t.attackAction, t); // 원작은 t의 공격 행동 번호를 쓴다
     for (const s of u.spells) best = Math.max(best, actionValue(m, u, s, t));
     sum = (sum + best) | 0;
@@ -192,7 +193,7 @@ export function hpValue(m: Mind, u: SimUnit, t: SimUnit, dealt: number): number 
     left = (idiv(imul(imul(p, t.w60), 0xf), left + 5) + idiv(imul(fromMaster(m, t.side, t.x, t.y), p - 1), 10)) | 0;
   }
   const r = idiv(imul(left, 0x1e), t.statusMinutes + 0x1e);
-  return u.side === t.side ? -r : r;
+  return team(u.side) === team(t.side) ? -r : r;
 }
 
 // vmv2.exe 0x0044ace9: u가 (x, y)에서 행동 n을 t에게 쓴 값
@@ -230,7 +231,7 @@ function sideScale(m: Mind, u: SimUnit, t: SimUnit, v: number): number {
 export function canTarget(m: Mind, u: SimUnit, n: number, t: SimUnit): boolean {
   const a = m.action(n);
   const ally = a.kind === HEAL || a.kind === CURE;
-  if (ally !== (u.side === t.side)) return false;
+  if (ally !== (team(u.side) === team(t.side))) return false;
   return inRange(ground(m.world), u.x, u.y, a, t.x, t.y);
 }
 

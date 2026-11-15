@@ -36,7 +36,7 @@ export function cpuCommand(data: AiData, state: GameState, actor: number, patter
     arena[i * RECORD + X] = i & 31;
     arena[i * RECORD + Y] = i >> 5;
   }
-  const sides = [analyzeSide(data, state, 0), analyzeSide(data, state, 1)];
+  const sides = state.sides.map((_, s) => analyzeSide(data, state, s));
   const think = thinkWeights(data, state, actor, memory.weights);
   const world = new World(data, state, think);
   world.save();

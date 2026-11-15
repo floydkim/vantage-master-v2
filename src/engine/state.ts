@@ -4,6 +4,8 @@
 export const STATE_SIZE = 0xe6c;
 /** 유닛 0·1번은 마스터, 2번부터 네이티얼(원작 되살리기 0x40f696·0x40fc66 순서) */
 export const MASTERS = 2;
+/** 유닛 칸 index가 마스터인가: 진영 s의 마스터는 칸 s(확장판 1:N은 진영이 2~4개) */
+export const isMaster = (state: Pick<GameState, 'sides'>, index: number): boolean => index < state.sides.length;
 /** 규칙 함수가 새 상태를 만들 때 쓰는 고칠 수 있는 사본 타입 */
 export type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 export const UNIT_SLOTS = 50;
@@ -112,9 +114,10 @@ export interface GameState {
   /** +0x14 시간 제한 0 SHORT, 1 MIDDLE, 2 LONG, 3 없음(맵 정보 창 0x429db7) */
   readonly timeLimit: number;
   /** +0xe64 진영마다 남은 생각 시간 연장 횟수(0x4017a2가 0x45e108[시간 제한], 0x407926이 깎는다) */
-  readonly timeExtensions: readonly [number, number];
-  readonly sides: readonly [SideRecord, SideRecord];
-  readonly sideStates: readonly [SideState, SideState];
+  readonly timeExtensions: readonly number[];
+  /** 진영마다(원작 둘, 확장판 1:N은 2~4) */
+  readonly sides: readonly SideRecord[];
+  readonly sideStates: readonly SideState[];
   /** +0x2d8 하루 중 시각(분) */
   readonly timeOfDay: number;
   /** +0x2dc 차례 시작 지형 효과를 줬으면 1(0x40546d가 1, 행동 뒤 흐름 0x40623b가 다음 차례 전에 0) */
@@ -128,7 +131,7 @@ export interface GameState {
   /** +0xba8 물이 보통으로 돌아올 때까지 남은 분(물높이가 0이 아니면 120에서 시작) */
   readonly waterMinutes: number;
   /** +0xbb0 + 진영 × 0xe4: 결과 창 통계 i32 0x39개(STAT_* 칸). 0x407c39가 0으로 두고 0x406d13·0x4022d7·0x40623b가 더한다 */
-  readonly stats: readonly [readonly number[], readonly number[]];
+  readonly stats: readonly (readonly number[])[];
   /** 실행 중 유닛 표(0x478e10) 순서. 사라진 네이티얼 칸은 null로 남고 소환이 첫 빈 칸을 다시 쓴다(0x40f47e). 블록에는 빈 칸 없이 담긴다(0x4071ea) */
   readonly units: readonly (UnitRecord | null)[];
   readonly stones: readonly Stone[];
@@ -223,7 +226,7 @@ export function decodeState(block: Uint8Array): GameState {
     waterLevel: i32(WATER),
     waterStage: i32(WATER + 4),
     waterMinutes: i32(WATER + 8),
-    stats: [0, 1].map((n) => Array.from({ length: STAT_COUNT }, (_, k) => i32(BATTLE_STATS + (n * STAT_COUNT + k) * 4))) as [number[], number[]],
+    stats: [0, 1].map((n) => Array.from({ length: STAT_COUNT }, (_, k) => i32(BATTLE_STATS + (n * STAT_COUNT + k) * 4))),
     units,
     stones,
   };
@@ -237,6 +240,7 @@ function fits(value: number, max: number, label: string): number {
 
 export function encodeState(state: GameState): Uint8Array<ArrayBuffer> {
   if (state.raw.length !== STATE_SIZE) throw new Error(`상태 블록 크기가 ${STATE_SIZE}바이트가 아닙니다: ${state.raw.length}`);
+  if (state.sides.length !== MASTERS) throw new Error(`원작 상태 블록은 진영 둘만 담습니다: ${state.sides.length}`);
   const units = state.units.filter((u) => u !== null);
   if (units.length > UNIT_SLOTS) throw new Error(`유닛이 너무 많습니다(최대 ${UNIT_SLOTS}): ${units.length}`);
   if (state.stones.length > STONE_SLOTS) throw new Error(`마정석이 너무 많습니다(최대 ${STONE_SLOTS}): ${state.stones.length}`);

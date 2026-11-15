@@ -12,6 +12,7 @@ import {
   mapInfoHit,
   mapInfoImage,
   mapSelectOrder,
+  MASTER_INFO_H,
   MASTER_INFO_W,
   masterInfoHit,
   masterInfoImage,
@@ -181,4 +182,28 @@ describe('확장판 월드(내 맵 묶음)', () => {
     expect(labelled.subarray(0, 44 * MAP_INFO_W)).not.toEqual(plain.subarray(0, 44 * MAP_INFO_W));
     expect(labelled.subarray(44 * MAP_INFO_W)).toEqual(plain.subarray(44 * MAP_INFO_W));
   });
+});
+
+it('확장판 1:N CPU 마스터 정보 그림: 초상은 진영 1 색(variants), 캐시 키는 마스터 × 2 + 색', () => {
+  const [s2, s3] = freeModeSides(battle, [{ master: 5, level: 3 }, { master: 7, level: 3 }]);
+  const cpu = masterInfoImage(art, [s2, s3], [1, 1], -1, true, [1, 1]);
+  expect(art.loaded.slice(0, 2)).toEqual([5 * 2 + 1, 7 * 2 + 1]);
+  const plainColors = masterInfoImage(art, [s2, s3], [1, 1], -1, true);
+  expect(art.loaded.slice(0, 2)).toEqual([5 * 2, 7 * 2 + 1]);
+  expect(crc32(cpu)).not.toBe(crc32(plainColors));
+  expect(cpu.length).toBe(MASTER_INFO_W * MASTER_INFO_H);
+  expect(crc32(masterInfoImage(art, [s2, s3], [1, 1], -1, true, [1, 1]))).toBe(crc32(cpu));
+});
+
+it('확장판 1:2 CPU 마스터 정보 창: 빈 오른쪽 칸의 hover는 그리지 않는다(왼쪽은 그린다)', () => {
+  const [s2] = freeModeSides(battle, [{ master: 5, level: 3 }, { master: 7, level: 3 }]);
+  const none = crc32(masterInfoImage(art, [s2], [1], -1, true, [1, 1]));
+  for (const hover of [32, 33, 34, 40]) expect(crc32(masterInfoImage(art, [s2], [1], hover, true, [1, 1])), `hover ${hover}`).toBe(none);
+  expect(crc32(masterInfoImage(art, [s2], [1], 2, true, [1, 1]))).not.toBe(none);
+});
+
+it('확장판 1:N: 원작 마스터 정보 창은 진영 넷을 받아도 진영 0·1만 그린다', () => {
+  const four = [...freeModeSides(battle), ...freeModeSides(battle, [{ master: 5, level: 3 }, { master: 7, level: 3 }])];
+  const two = crc32(masterInfoImage(art, four.slice(0, 2), [0, 1], -1, true));
+  expect(crc32(masterInfoImage(art, four, [0, 1, 1, 1], -1, true))).toBe(two);
 });

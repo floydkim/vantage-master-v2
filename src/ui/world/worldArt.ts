@@ -201,11 +201,13 @@ export function mapInfoHit(x: number, y: number): number {
 export const hasItem = (side: SideRecord, u: number): boolean => (u < 24 ? side.natials.includes(u + 1) : side.spells.includes(u - 24 + 10));
 
 /** vmv2.exe 0x0042af2e: 두 진영 마스터의 유닛 그림(0x460704[마스터 × 2 + 진영])을 페이지 0x54·0x62에(바뀐 진영만) */
-export function loadMasterPortraits(art: WorldArt, sides: readonly SideRecord[]): void {
+export function loadMasterPortraits(art: WorldArt, sides: readonly SideRecord[], variants: readonly number[] = [0, 1]): void {
   sides.forEach((s, n) => {
-    if (art.loaded[n] === s.master) return;
-    art.chips.set(art.read(u32(art.exe, UNIT_GRAPHICS + (s.master * 2 + n) * 4)).subarray(0, 0xe0 * CHIP), UNIT_PAGES[n] * 16 * CHIP);
-    art.loaded[n] = s.master;
+    // 그림 = 마스터 × 2 + 색(원작은 칸 n의 진영 색, 확장판 CPU 마스터 정보 창은 둘 다 진영 1 색)
+    const graphic = s.master * 2 + variants[n];
+    if (art.loaded[n] === graphic) return;
+    art.chips.set(art.read(u32(art.exe, UNIT_GRAPHICS + graphic * 4)).subarray(0, 0xe0 * CHIP), UNIT_PAGES[n] * 16 * CHIP);
+    art.loaded[n] = graphic;
   });
 }
 
@@ -227,11 +229,13 @@ export function masterEditPortrait(art: WorldArt, master: number, side: number):
 }
 
 /**
- * vmv2.exe 0x0042b5c2: 마스터 정보 창. hover H = 진영 × 32 + 칸(0 초상·이름, 1 조종, 2 + u 아이콘), −1 없음. 진영마다 초상(묶음 0 자세 0x10, 0x10 투명),
+ * vmv2.exe 0x0042b5c2: 마스터 정보 창. shown(마우스 위) = 진영 × 32 + 칸(0 초상·이름, 1 조종, 2 + u 아이콘), −1 없음(넘긴 진영 밖도 없음). 진영마다 초상(묶음 0 자세 0x10, 0x10 투명),
  * 이름, 레벨·최대 MP·능력치(그림자 없음), 아이콘 30개(가진 것이 아니면 색 바꿈 1), 조종 글자. 아이콘 위면 강조 틀·아이템 그림·유닛 그림·이름 두 줄
  */
-export function masterInfoImage(art: WorldArt, sides: readonly SideRecord[], controllers: readonly number[], hover: number, editable: boolean): Uint8Array {
-  loadMasterPortraits(art, sides);
+export function masterInfoImage(art: WorldArt, all: readonly SideRecord[], controllers: readonly number[], shown: number, editable: boolean, variants?: readonly number[]): Uint8Array {
+  const sides = all.slice(0, 2); // 창의 마스터 칸은 둘(확장판 1:N의 진영 2·3은 CPU 마스터 정보 창이 따로 그린다)
+  const hover = shown >> 5 < sides.length ? shown : -1; // 확장판 1:2 CPU 마스터 정보 창의 빈 칸
+  loadMasterPortraits(art, sides, variants);
   const out = art.masterInfo.slice(0, MASTER_INFO_W * MASTER_INFO_H);
   const W = MASTER_INFO_W;
   const s0 = hover >> 5;
@@ -271,7 +275,7 @@ export function masterInfoImage(art: WorldArt, sides: readonly SideRecord[], con
       chip(out, W, art, i + 0x40, x, y + 24, tint);
     }
   });
-  controllers.forEach((c, s) => shadowed(out, W, art, s === 0 ? 56 : 280, 282, art.exe.cString(c === 1 ? 0x468d18 : 0x468d34)));
+  controllers.slice(0, 2).forEach((c, s) => shadowed(out, W, art, s === 0 ? 56 : 280, 282, art.exe.cString(c === 1 ? 0x468d18 : 0x468d34)));
   if (hover !== -1 && t >= 2) {
     const u = t - 2;
     const side = sides[s0];

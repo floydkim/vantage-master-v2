@@ -18,10 +18,11 @@ import { canCapture, captureStone } from './rules/stones.ts';
 import { natialOf, summonCells, summonNatial } from './rules/summon.ts';
 import { cellHeights, GRID, partByte, terrainGraph, workGrid } from './rules/terrain.ts';
 import { applyWaterLevel } from './rules/time.ts';
+import { sideUnitLimit, team } from './rules/team.ts';
 import { beginTurn, type TurnStep, nextActor, removeDead } from './rules/turn.ts';
 import {
   type GameState,
-  MASTERS,
+  isMaster,
   type SideState,
   STAT_ATTACK,
   STAT_NATIAL_EXP,
@@ -37,7 +38,6 @@ const TERRAIN_HURTS = 5; // 지형 종류 5: 차례 시작에 HP −3
 const STONE_PART = 0x80;
 const FALLEN_DIRECTION = 4;
 const SUMMON_ACTION = 1; // 소환 뒤 OA는 행동 1의 비용(0x4060b9)
-const SIDE_UNIT_LIMIT = 25; // 진영 유닛 수(마스터 포함)가 이만큼이면 소환 메뉴가 꺼진다(0x40496f)
 // 행동 종류(행동 표 +0x06)
 const STATUS = 2;
 const CURE = 3;
@@ -76,13 +76,13 @@ const withUnit = (state: GameState, index: number, change: Partial<UnitRecord>):
 
 const addStat = (state: GameState, side: number, slot: number, amount: number): GameState => ({
   ...state,
-  stats: state.stats.map((list, n) => (n === side ? list.map((x, k) => (k === slot ? x + amount : x)) : list)) as [number[], number[]],
+  stats: state.stats.map((list, n) => (n === side ? list.map((x, k) => (k === slot ? x + amount : x)) : list)),
 });
 
 // vmv2.exe 0x00407190
 const spendMp = (state: GameState, side: number, amount: number): GameState => {
   const spend = (st: SideState, n: number): SideState => (n === side ? { ...st, mp: st.mp - amount } : st);
-  return { ...state, sideStates: [spend(state.sideStates[0], 0), spend(state.sideStates[1], 1)] };
+  return { ...state, sideStates: state.sideStates.map(spend) };
 };
 
 const hurt = (hp: number, amount: number) => Math.min(Math.max(hp - amount, 0), MAX_HP); // 0x403a62
@@ -189,7 +189,7 @@ function strike(data: EngineData, state: GameState, actor: number, act: Action, 
     } else if (act.kind === BLESS) {
       const side = unitOf(s, actor).side;
       s.units.forEach((u, i) => {
-        if (u && i >= MASTERS && u.side === side) s = withUnit(s, i, { hp: hurt(u.hp, -1) });
+        if (u && !isMaster(s, i) && u.side === side) s = withUnit(s, i, { hp: hurt(u.hp, -1) });
       });
       trace?.push({ ...target, unit: null, hp: 0, status: 0, damage: 0, special: { units: s.units } });
     }
@@ -207,7 +207,7 @@ function face(state: GameState, index: number, tx: number, ty: number): GameStat
 /** 유닛 속도(+0x44): 네이티얼은 종류·레벨, 마스터는 진영 레코드 */
 function speedOf(data: EngineData, state: GameState, index: number): number {
   const u = unitOf(state, index);
-  return index < MASTERS ? state.sides[u.side].speed : natialOf(data.natials, u.type).speed[u.level];
+  return isMaster(state, index) ? state.sides[u.side].speed : natialOf(data.natials, u.type).speed[u.level];
 }
 
 // vmv2.exe 0x0040546d 앞부분: 차례를 받은 유닛이 선 칸에 따라 HP가 바뀐다. 쓰러지면 true
@@ -249,7 +249,7 @@ function afterAction(data: EngineData, state: GameState, actor: number, exp: num
     }
     if (u && exp !== 0) {
       const gain = cappedExp(u.exp, exp);
-      if (actor >= MASTERS) state = addStat(state, u.side, STAT_NATIAL_EXP + u.type - 1, gain);
+      if (!isMaster(state, actor)) state = addStat(state, u.side, STAT_NATIAL_EXP + u.type - 1, gain);
       state = addExp(state, actor, gain);
       steps?.push({ kind: 'exp', unit: actor, gain, state });
       exp = 0;
@@ -257,19 +257,50 @@ function afterAction(data: EngineData, state: GameState, actor: number, exp: num
     }
     // 0x40612c: 마스터가 쓰러진 진영의 네이티얼을 모두 쓰러뜨리고(HP −10) 다시 돈다. 남은 네이티얼이 없으면 전투 끝(0x401ec3, +0x2dc는 그대로).
     // 쓰러진 마스터는 사라짐 연출(0x41461a → 0x416129)에서 방향이 4가 될 때까지 돈다
-    const fallen = state.units.slice(0, MASTERS).flatMap((m, i) => (m && m.hp < 1 ? [i] : []));
+    const fallen = state.units.slice(0, state.sides.length).flatMap((m, i) => (m && m.hp < 1 ? [i] : []));
     if (fallen.length === 0) return startTurn(data, { ...state, turnStarted: 0 }, steps);
     for (const i of fallen) state = withUnit(state, i, { direction: FALLEN_DIRECTION, pose: FALLEN_DIRECTION * 3 + 1 });
     const sides = fallen.map((i) => unitOf(state, i).side);
-    const doomed = state.units.flatMap((v, i) => (i >= MASTERS && v && sides.includes(v.side) ? [i] : []));
+    const doomed = state.units.flatMap((v, i) => (!isMaster(state, i) && v && sides.includes(v.side) ? [i] : []));
     if (doomed.length === 0) {
-      const winner = sides.length === 2 ? DRAW : 1 - sides[0];
-      steps?.push({ kind: 'end', winner });
-      return { state, winner };
+      const winner = battleOutcome(state);
+      if (winner !== null) {
+        steps?.push({ kind: 'end', winner });
+        return { state, winner };
+      }
+      // 확장판 1:N(진영 셋 이상)에서만 닿는다: 쓰러진 진영을 빼고 판을 잇는다
+      state = withoutSides(state, sides);
+      steps?.push({ kind: 'out', sides, state });
+      continue;
     }
     for (const i of doomed) state = withUnit(state, i, { hp: hurt(unitOf(state, i).hp, MAX_HP) });
     steps?.push({ kind: 'fall', doomed, state });
   }
+}
+
+/** 편 승패(0x40612c의 일반화): 두 편 모두 살아 있는 마스터가 있으면 null, 둘 다 없으면 DRAW, 아니면 남은 편. 진영 둘이면 원작 그대로 */
+export function battleOutcome(state: GameState): number | null {
+  const alive = (t: number) => state.units.some((m, i) => isMaster(state, i) && m !== null && m.hp >= 1 && team(m.side) === t);
+  const [a0, a1] = [alive(0), alive(1)];
+  if (a0 && a1) return null;
+  return !a0 && !a1 ? DRAW : a0 ? 0 : 1;
+}
+
+/** 확장판 1:N: 쓰러진 진영을 뺀다. 마스터 칸을 비우고(소환 순번은 removeDead처럼 당김) 진영 상태를 비우며, 그 진영의 마정석은 주인 없음 */
+function withoutSides(state: GameState, sides: readonly number[]): GameState {
+  const units = state.units.map((u) => u && { ...u });
+  for (const s of sides) {
+    const m = units[s];
+    if (!m) continue;
+    for (const u of units) if (u && m.summonOrder < u.summonOrder) u.summonOrder--;
+    units[s] = null;
+  }
+  return {
+    ...state,
+    units,
+    sideStates: state.sideStates.map((st, s) => (sides.includes(s) ? { ...st, unitCount: 0, upkeep: 0, mpMultiplier: 2 } : st)),
+    stones: state.stones.map((t) => (t.owner !== 0 && sides.includes(t.owner - 1) ? { ...t, owner: 0 } : t)),
+  };
 }
 
 /** 명령이 들어온 길: 'ui'는 원작 UI가 만드는 명령(대상은 UI가 고르게 하는 칸), 'received'는 원작이 받은 메시지를 실행하는 경로
@@ -280,7 +311,7 @@ export type CommandSource = 'ui' | 'received';
  *  규칙에 어긋나는 명령은 RuleViolation, 원작이 정의되지 않은 동작을 하거나 옮기지 않은 경로는 다른 예외를 던진다 */
 /** trace를 주면 타격(0x40354b)마다 결과를 차례로 담는다(연출이 같은 차례로 HP·쓰러짐을 보인다) */
 export function applyCommand(data: EngineData, state: GameState, command: Command, source: CommandSource = 'ui', trace?: StrikeRecord[], steps?: TurnStep[]): TurnResult {
-  if (state.units.slice(0, MASTERS).some((m) => m && m.hp < 1)) throw new RuleViolation('전투가 끝났습니다');
+  if (state.units.slice(0, state.sides.length).some((m) => m && m.hp < 1)) throw new RuleViolation('전투가 끝났습니다');
   if (state.turnStarted !== 1) throw new Error('입력 대기 상태(차례 시작 효과를 준 상태, turnStarted = 1)에서만 명령을 실행합니다');
   const actor = nextActor(state).actor;
   const start = unitOf(state, actor);
@@ -313,14 +344,14 @@ export function applyCommand(data: EngineData, state: GameState, command: Comman
   let action = 0;
   if (command.kind === STAND_BY) {
     turn();
-    if (actor < MASTERS) s = addStat(s, side, STAT_STAND_BY, 1);
+    if (isMaster(s, actor)) s = addStat(s, side, STAT_STAND_BY, 1);
   } else if (command.kind === ACT) {
     menu();
     turn();
     action = command.number;
     // 쓸 수 있는 행동: 유닛 +0x08 자기 공격(마스터 진영 레코드 +0x18, 네이티얼 표 +0x46)과 마법(마스터 진영 마법 목록 +0x1c,
     // 네이티얼 표 +0x47 → 유닛 +0x10). 다른 번호면 원작은 연출이 멈추거나(투사체 대기) 죽는다
-    const natial = actor < MASTERS ? undefined : natialOf(data.natials, start.type);
+    const natial = isMaster(s, actor) ? undefined : natialOf(data.natials, start.type);
     const own = natial ? natial.attackAction : s.sides[side].attackAction;
     const magic = natial ? (natial.magicAction ? [natial.magicAction] : []) : s.sides[side].spells;
     if (action !== own && !magic.includes(action)) {
@@ -338,7 +369,7 @@ export function applyCommand(data: EngineData, state: GameState, command: Comman
     const script = data.actionScripts[action];
     if (act.effect !== 0 && script === null) throw new Error(`행동 ${action}에는 연출 스크립트가 없습니다(원작은 널 포인터를 써서 죽는다)`);
     // 0x406d13 종류 1: 마스터 통계, Used MP, 물높이 마법은 여기서 물높이를 바꾸고(0x4255d0·0x4255ff), MP −(0x407190)
-    if (actor < MASTERS) s = addStat(s, side, act.kind === 0 && act.sub === 0 ? STAT_ATTACK : action - 7, 1);
+    if (isMaster(s, actor)) s = addStat(s, side, act.kind === 0 && act.sub === 0 ? STAT_ATTACK : action - 7, 1);
     s = addStat(s, side, STAT_USED_MP, act.mpCost);
     if (act.kind === WATER && act.rangeKind === 5) {
       const level = s.waterLevel;
@@ -351,13 +382,13 @@ export function applyCommand(data: EngineData, state: GameState, command: Comman
     const self = unitOf(s, actor);
     const hits: readonly (Hit | { kind: 'fresh' })[] =
       act.effect === 0
-        ? [...data.scriptHits(actor < MASTERS ? self.type : self.type + NATIAL_SCRIPT_BASE), ...(act.rangeKind === 1 ? [{ kind: 'fresh' as const }] : [])]
+        ? [...data.scriptHits(isMaster(s, actor) ? self.type : self.type + NATIAL_SCRIPT_BASE), ...(act.rangeKind === 1 ? [{ kind: 'fresh' as const }] : [])]
         : data.scriptHits(script ?? 0);
     ({ state: s, exp } = strike(data, s, actor, act, aim, hits, trace));
   } else if (command.kind === SUMMON) {
     // 0x406d13 종류 2: 소환 횟수·Used MP 통계 → 0x414059(연출 + 0x40f910 소환) → MP −= 소환 MP. 메뉴(0x405dcc)는 MP가 모자라면 막는다
     const type = command.number;
-    if (actor >= MASTERS) throw new RuleViolation('네이티얼은 소환할 수 없습니다');
+    if (!isMaster(s, actor)) throw new RuleViolation('네이티얼은 소환할 수 없습니다');
     menu();
     if (!s.sides[side].natials.includes(type)) throw new RuleViolation(`진영 ${side}은 네이티얼 ${type}을 소환할 수 없습니다`);
     const cost = natialOf(data.natials, type).summonMp;
@@ -366,7 +397,8 @@ export function applyCommand(data: EngineData, state: GameState, command: Comman
     if (!cells.some((c) => c.x === target.x && c.y === target.y)) throw new RuleViolation(`(${target.x}, ${target.y})에는 소환할 수 없습니다`);
     // 의도적 차이: 원작은 실행 중 표 51칸까지 소환하지만 블록은 50개만 담아 51번째가 개수 칸을 덮어쓴다(스펙 §11)
     // 명령 메뉴(0x40496f)는 진영 유닛 수(마스터 포함)가 25 이상이면 소환을 끈다. 두 진영 합쳐 50 = 블록이 담는 수
-    if (s.sideStates[side].unitCount >= SIDE_UNIT_LIMIT) throw new RuleViolation(`진영 유닛이 ${SIDE_UNIT_LIMIT}개라 더 소환할 수 없습니다`);
+    const limit = sideUnitLimit(s.sides.length, side);
+    if (s.sideStates[side].unitCount >= limit) throw new RuleViolation(`진영 유닛이 ${limit}개라 더 소환할 수 없습니다`);
     s = addStat(s, side, STAT_SUMMONS + type - 1, 1);
     s = addStat(s, side, STAT_USED_MP, cost);
     s = face(s, actor, target.x, target.y); // 0x414397: 소환 칸 쪽으로 돈 뒤 소환한다(새 네이티얼이 이 방향을 받는다)
@@ -377,10 +409,10 @@ export function applyCommand(data: EngineData, state: GameState, command: Comman
     // 0x406d13 종류 3. 원작 UI는 마스터 차례에 이동하기 전(입력 상태 1에서 유닛을 오른쪽 클릭 → 유닛 메뉴 0x404c02) 같은 진영 네이티얼을 고르면
     // 되돌리기를 켜고(0x405f13) 그 칸을 대상으로 보낸다. 대상 HP −10 뒤 행동 뒤 흐름 없이 다음 차례(0x40536c)로 간다: 마스터 OA가 그대로라
     // 대개 다시 마스터 차례이고, +0x2dc를 0으로 되돌리지 않아 지형 효과를 받지 않는다
-    if (actor >= MASTERS) throw new RuleViolation('되돌리기는 마스터 차례에만 쓸 수 있습니다');
+    if (!isMaster(s, actor)) throw new RuleViolation('되돌리기는 마스터 차례에만 쓸 수 있습니다');
     if (moved) throw new RuleViolation('되돌리기는 이동하기 전에만 쓸 수 있습니다');
     const index = s.units.findIndex((u) => u && u.x === target.x && u.y === target.y);
-    if (index < MASTERS || unitOf(s, index).side !== side) throw new RuleViolation(`(${target.x}, ${target.y})에 되돌릴 아군 네이티얼이 없습니다`);
+    if (isMaster(s, index) || unitOf(s, index).side !== side) throw new RuleViolation(`(${target.x}, ${target.y})에 되돌릴 아군 네이티얼이 없습니다`);
     const returned = withUnit(s, index, { hp: hurt(unitOf(s, index).hp, MAX_HP) });
     steps?.push({ kind: 'act', state: returned });
     const begun = beginTurn(returned, data.natials, steps);

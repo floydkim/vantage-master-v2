@@ -2,12 +2,12 @@ import { expect, it } from 'vitest';
 import { buildMapAi } from '../../src/ai/buildMapAi.ts';
 import { type FreeBattleSetup, freeModeSides, startFreeBattle, toggleItem } from '../../src/engine/battleStart.ts';
 import { customFromMap, toGameMap } from '../../src/extended/customMap.ts';
-import { CUSTOM_LABEL, type LobbyChoice, linkShelf, lobbySetup, shelfMaps } from '../../src/extended/lobby.ts';
+import { CUSTOM_LABEL, type LobbyChoice, linkShelf, lobbySetup, shelfMaps, withCpuCount } from '../../src/extended/lobby.ts';
 import { encodeMap } from '../../src/extended/customMap.ts';
 import { readWorldPoints } from '../../src/ui/world/worldArt.ts';
 import { cp949 } from '../../src/i18n/hangul.ts';
 import { loadMap } from '../../src/formats/mapData.ts';
-import { readFreeModeNames, readMasterTable } from '../../src/formats/masterTable.ts';
+import { readFreeModeNames, readMasterNames, readMasterTable } from '../../src/formats/masterTable.ts';
 import { engineData } from '../../src/ui/battle/data.ts';
 import { exe, read } from '../ui/screenCases.ts';
 
@@ -75,4 +75,49 @@ it('lobbySetup: 내 맵은 전투 정보창 이름표도 맵 정보 창과 같�
   if (!('battle' in setup)) throw new Error('problems');
   expect(CUSTOM_LABEL).toBe(cp949('  내 맵'));
   expect(setup.custom?.label).toBe(CUSTOM_LABEL);
+});
+
+// 확장판 1:N(설계 2026-11-15 §4.1)
+const data = { masters: readMasterTable(exe), names: readFreeModeNames(exe), masterNames: readMasterNames(exe) };
+
+it('withCpuCount: 늘리면 진영 1 다음 마스터·같은 레벨·CPU, 줄이면 뒤에서 자른다', () => {
+  const three = withCpuCount(battle, 3, data);
+  expect(three.sides.length).toBe(4);
+  expect(three.controllers).toEqual([0, 1, 1, 1]);
+  expect(three.sides.slice(0, 2)).toEqual(battle.sides);
+  expect(three.sides.slice(2).map((s) => [s.master, s.level, s.name, s.standardName])).toEqual([
+    [10, 30, data.masterNames[10], 1],
+    [11, 30, data.masterNames[11], 1],
+  ]);
+  const two = withCpuCount(three, 2, data);
+  expect(two.sides).toEqual(three.sides.slice(0, 3));
+  expect(two.controllers).toEqual([0, 1, 1]);
+  expect(withCpuCount(battle, 1, data)).toEqual(battle);
+  const wrap = withCpuCount({ ...battle, sides: [battle.sides[0], { ...battle.sides[1], master: 26 }] }, 2, data);
+  expect(wrap.sides[2].master).toBe(0);
+});
+
+it('lobbySetup: 1:3 원작 맵은 진영 넷인 전투 설정', () => {
+  const setup = lobbySetup(choice({ kind: 'original', index: 0 }, withCpuCount(battle, 3, data)), original, 'standard');
+  if ('problems' in setup) throw new Error(setup.problems.join());
+  expect(setup.battle.sides.length).toBe(4);
+});
+
+it('lobbySetup: 1:2·1:3 내 맵의 AI 표는 1:1과 같다(진영 0·1만 둔 시작 상태로 만든다)', () => {
+  const mine = customFromMap(loadMap(exe, read, 3));
+  const mapAi = (b: FreeBattleSetup) => {
+    const setup = lobbySetup(choice({ kind: 'custom', map: mine }, b), original, 'standard');
+    if ('problems' in setup) throw new Error(setup.problems.join());
+    return setup.custom!.mapAi;
+  };
+  const one = mapAi(battle);
+  expect(mapAi(withCpuCount(battle, 2, data))).toEqual(one);
+  expect(mapAi(withCpuCount(battle, 3, data))).toEqual(one);
+});
+
+it('withCpuCount: 1:N이면 진영 1~N은 CPU로(1:1에서 진영 1을 사람으로 둔 채 늘려도)', () => {
+  const humanOne = { ...battle, controllers: [0, 0] };
+  expect(withCpuCount(humanOne, 2, data).controllers).toEqual([0, 1, 1]);
+  expect(withCpuCount(humanOne, 3, data).controllers).toEqual([0, 1, 1, 1]);
+  expect(withCpuCount({ ...battle, controllers: [1, 0] }, 2, data).controllers).toEqual([1, 1, 1]);
 });

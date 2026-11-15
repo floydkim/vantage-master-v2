@@ -1,7 +1,7 @@
 // 차례 진행. vmv2.exe 0x0040536c: 쓰러진 네이티얼 정리(0x412843) → 차례 받을 유닛 고르기(0x4129fb) → 그만큼 시간 진행(0x4022d7).
 // MP가 모자라 네이티얼을 없앴으면 원작은 사라지는 연출 뒤 처음부터 다시 한다.
 import type { NatialType } from '../../formats/natialTable.ts';
-import { type GameState, MASTERS, type Mutable, type SideState, type UnitRecord, unitOf } from '../state.ts';
+import { type GameState, isMaster, type Mutable, type SideState, type UnitRecord, unitOf } from '../state.ts';
 import { advanceTime, upkeepOf } from './time.ts';
 
 const MAX_WAIT = 0xb40;
@@ -20,13 +20,13 @@ export function removeDead(state: GameState, natials: readonly NatialType[]): { 
   for (const [index, dead] of units.entries()) {
     if (!dead || dead.hp >= 1) continue;
     anyDead = true;
-    if (index < MASTERS) continue;
+    if (isMaster(state, index)) continue;
     for (const u of units) if (u && dead.summonOrder < u.summonOrder) u.summonOrder--;
     sideStates[dead.side].unitCount--;
     sideStates[dead.side].upkeep -= upkeepOf(natials, dead.type);
     units[index] = null;
   }
-  return { state: { ...state, units, sideStates: [sideStates[0], sideStates[1]] }, anyDead };
+  return { state: { ...state, units, sideStates }, anyDead };
 }
 
 // vmv2.exe 0x004129fb: OA + 상태 이상 남은 분이 가장 작은 유닛. 같으면 소환 순번이 같거나 작은 뒤쪽 유닛
@@ -60,6 +60,8 @@ export type TurnStep =
   | { readonly kind: 'exp'; readonly unit: number; readonly gain: number; readonly state: GameState }
   | { readonly kind: 'fall'; readonly doomed: readonly number[]; readonly state: GameState }
   | { readonly kind: 'end'; readonly winner: number }
+  /** 확장판 1:N: 마스터가 쓰러진 진영을 뺐다(마스터 칸 비움, 마정석 주인 없음) */
+  | { readonly kind: 'out'; readonly sides: readonly number[]; readonly state: GameState }
   | { readonly kind: 'time'; readonly actor: number; readonly victims: readonly number[]; readonly state: GameState }
   | { readonly kind: 'start'; readonly actor: number; readonly died: boolean; readonly state: GameState };
 

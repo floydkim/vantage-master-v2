@@ -4,8 +4,11 @@
 // 창·메뉴 구간(블록 +0x268~+0x2d3)은 ③ UI가 채운다.
 import { type GameMap, MAP_COUNT } from '../formats/mapData.ts';
 import type { MasterType } from '../formats/masterTable.ts';
+import { TERRAIN_KINDS, type TerrainTables } from '../formats/terrainTable.ts';
+import { MASTER_MOVE_TYPE } from './rules/movement.ts';
 import type { OaTables } from './rules/oaCost.ts';
 import { oaCost } from './rules/oaCost.ts';
+import { hexDistance } from './rules/range.ts';
 import { partByte } from './rules/terrain.ts';
 import { type ScenarioWorld, writeScenario } from './scenario.ts';
 import { type GameState, type SideRecord, type SideState, STAT_COUNT, STATE_SIZE, type Stone, type UnitRecord } from './state.ts';
@@ -21,6 +24,8 @@ export interface BattleData {
   readonly oa: OaTables;
   /** 프리 모드 진영 이름(readFreeModeNames) */
   readonly names: readonly [string, string];
+  /** 확장판 1:N에서 늘어난 CPU의 시작 칸을 고를 때(진영이 셋 이상이면 필요) */
+  readonly terrain?: TerrainTables;
 }
 
 export interface SideChoice {
@@ -35,8 +40,9 @@ const DEFAULT_SIDES: readonly [SideChoice, SideChoice] = [
 
 /** 월드 장면에서 정한 전투 설정: 진영 레코드 둘(마스터 정보 창·편집 대화 상자), 조종(진영 상태 +0x00: 0 사람, 1 CPU), 시간 제한(블록 +0x14: 0 SHORT, 1 MIDDLE, 2 LONG, 3 없음) */
 export interface FreeBattleSetup {
-  readonly sides: readonly [SideRecord, SideRecord];
-  readonly controllers: readonly [number, number];
+  /** 진영마다(원작 둘, 확장판 1:N은 2~4: 진영 0 한 편, 1~N CPU 한 편) */
+  readonly sides: readonly SideRecord[];
+  readonly controllers: readonly number[];
   readonly timeLimit: number;
   /** 시나리오면 블록의 시나리오 칸(+0x8·+0xc·+0x198·+0xd78). 전투 블록·이어 하기 저장에 그대로 남는다 */
   readonly scenario?: ScenarioWorld;
@@ -57,16 +63,16 @@ export function toggleItem(record: SideRecord, u: number): SideRecord {
 
 /** vmv2.exe 0x0042d473(+ 마스터 선택 0x42dae0): 프리 모드 기본 진영 레코드 둘 */
 export function freeModeSides(data: Pick<BattleData, 'masters' | 'names'>, choices: readonly [SideChoice, SideChoice] = DEFAULT_SIDES): [SideRecord, SideRecord] {
-  return [sideRecord(data, 0, choices[0]), sideRecord(data, 1, choices[1])];
+  return [freeModeSide(data, 0, choices[0]), freeModeSide(data, 1, choices[1])];
 }
 
-// vmv2.exe 0x0042d473 + 0x0042dae0
-function sideRecord(data: Pick<BattleData, 'masters' | 'names'>, side: number, choice: SideChoice): SideRecord {
+/** vmv2.exe 0x0042d473 + 0x0042dae0: 프리 모드 기본 진영 레코드 하나. 이름은 프리 모드 진영 nameSide의 것 */
+export function freeModeSide(data: Pick<BattleData, 'masters' | 'names'>, nameSide: 0 | 1, choice: SideChoice): SideRecord {
   const master = data.masters[choice.master];
   const stats = master?.levels[choice.level];
   if (!master || !stats) throw new RangeError(`마스터 ${choice.master}·레벨 ${choice.level}이 표에 없습니다`);
   return {
-    name: data.names[side],
+    name: data.names[nameSide],
     standardName: 1, // 이름이 마스터 기본 이름이다(편집 대화 상자 0x7d가 마스터를 바꾸면 이름도 따라 바뀜)
     attackAction: master.attackAction,
     spells: FREE_MODE_SPELLS,
@@ -114,14 +120,14 @@ function findStones(map: GameMap): { stones: Stone[]; owned: [number, number] } 
   return { stones, owned };
 }
 
-// vmv2.exe 0x0040f521: 맵 +0x5c(진영 0)·+0x68(진영 1)부터 x, y, 방향(i32)
-function masterUnit(data: BattleData, map: GameMap, side: number, record: SideRecord): UnitRecord {
+// vmv2.exe 0x0040f521: 맵 +0x5c(진영 0)·+0x68(진영 1)부터 x, y, 방향(i32). 1:N의 진영 2~는 cell에 진영 1의 방향으로
+function masterUnit(data: BattleData, map: GameMap, side: number, record: SideRecord, cell?: { readonly x: number; readonly y: number }): UnitRecord {
   const v = new DataView(map.struct.buffer, map.struct.byteOffset, map.struct.byteLength);
-  const at = 0x5c + side * 0xc;
+  const at = 0x5c + Math.min(side, 1) * 0xc;
   const direction = v.getInt32(at + 8, true) & 0xff;
   return {
-    x: v.getInt32(at, true) & 0xff,
-    y: v.getInt32(at + 4, true) & 0xff,
+    x: cell ? cell.x : v.getInt32(at, true) & 0xff,
+    y: cell ? cell.y : v.getInt32(at + 4, true) & 0xff,
     direction,
     pose: (direction * 3) & 0xff,
     animation: 0,
@@ -140,13 +146,15 @@ function masterUnit(data: BattleData, map: GameMap, side: number, record: SideRe
 /** setup은 월드 장면의 설정(FreeBattleSetup), 또는 마스터·레벨만(기본 진영 레코드, 진영 0 사람·1 CPU, 시간 제한 없음) */
 export function startFreeBattle(data: BattleData, map: GameMap, setup: FreeBattleSetup | readonly [SideChoice, SideChoice] = DEFAULT_SIDES): GameState {
   const full: FreeBattleSetup = 'sides' in setup ? setup : { sides: freeModeSides(data, setup), controllers: [0, 1], timeLimit: 3 };
-  const sides: [SideRecord, SideRecord] = [full.sides[0], full.sides[1]];
+  const { sides } = full;
+  if (sides.length < 2 || sides.length > 4 || full.controllers.length !== sides.length) throw new RangeError(`진영 수가 2~4가 아니거나 조종 수와 다릅니다: ${sides.length}·${full.controllers.length}`);
+  const extra = sides.length > 2 ? extraStarts(need(data.terrain), map, sides.length - 2) : [];
   const { stones, owned } = findStones(map);
   const sideState = (side: number): SideState => ({
     controller: full.controllers[side], // 0 사람, 1 CPU (0x450ed7, 마스터 정보 창 0x42b502)
     mp: sides[side].maxMp,
     unitCount: 1,
-    mpMultiplier: 2 + owned[side],
+    mpMultiplier: 2 + (owned[side] ?? 0),
     upkeep: 0,
   });
   const extensions = EXTENSIONS[full.timeLimit];
@@ -156,17 +164,39 @@ export function startFreeBattle(data: BattleData, map: GameMap, setup: FreeBattl
   return {
     raw,
     timeLimit: full.timeLimit, // *0x5061d0: 월드 장면 맵 정보 창의 시간 제한(처음 3)
-    timeExtensions: [extensions, extensions], // 0x4017a2: 두 진영 모두 0x45e108[시간 제한]
+    timeExtensions: sides.map(() => extensions), // 0x4017a2: 두 진영 모두 0x45e108[시간 제한]
     sides,
-    sideStates: [sideState(0), sideState(1)],
+    sideStates: sides.map((_, s) => sideState(s)),
     timeOfDay: new DataView(map.struct.buffer, map.struct.byteOffset).getInt32(0x3c, true),
     elapsedMinutes: 0,
     turnStarted: 0, // 0x4017a2
     waterLevel: 0, // 0x4255bb
     waterStage: 1, // 물높이 0일 때 0x42562e가 두는 값
     waterMinutes: 0,
-    stats: [new Array(STAT_COUNT).fill(0), new Array(STAT_COUNT).fill(0)], // 0x407c39
-    units: [masterUnit(data, map, 0, sides[0]), masterUnit(data, map, 1, sides[1])],
+    stats: sides.map(() => new Array(STAT_COUNT).fill(0)), // 0x407c39
+    units: sides.map((r, s) => masterUnit(data, map, s, r, extra[s - 2])),
     stones,
   };
+}
+
+const need = (terrain: TerrainTables | undefined): TerrainTables => {
+  if (!terrain) throw new Error('진영이 셋 이상이면 BattleData.terrain이 있어야 합니다');
+  return terrain;
+};
+
+/** 확장판 1:N(설계 2026-11-15 §2): 진영 2~의 시작 칸. 진영 1 시작 칸에서 육각 거리 → y → x 순으로, 진영 0·1 칸·마정석 칸·마스터가 멈출 수 없는 칸을 빼고 count개 */
+export function extraStarts(terrain: TerrainTables, map: GameMap, count: number): { x: number; y: number }[] {
+  const v = new DataView(map.struct.buffer, map.struct.byteOffset, map.struct.byteLength);
+  const start = (side: number) => ({ x: v.getInt32(0x5c + side * 0xc, true) & 0xff, y: v.getInt32(0x60 + side * 0xc, true) & 0xff });
+  const [p, c] = [start(0), start(1)];
+  const cells = Array.from({ length: 32 * 32 }, (_, i) => ({ x: i & 31, y: i >> 5 }))
+    .filter(({ x, y }) => {
+      const id = map.grid[y * 32 + x];
+      if ((x === p.x && y === p.y) || (x === c.x && y === c.y) || partByte(map, id, 0x63) & 0x80) return false;
+      return terrain.stoppable[MASTER_MOVE_TYPE * TERRAIN_KINDS + partByte(map, id, 0x62)];
+    })
+    .map((cell) => ({ cell, d: hexDistance(c.x, c.y, cell.x, cell.y) }))
+    .sort((a, b) => a.d - b.d || a.cell.y - b.cell.y || a.cell.x - b.cell.x);
+  if (cells.length < count) throw new RangeError('CPU를 놓을 칸이 없습니다.');
+  return cells.slice(0, count).map((e) => e.cell);
 }

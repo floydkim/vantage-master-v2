@@ -54,7 +54,8 @@ export interface WorldSettings extends FreeBattleSetup {
   readonly selected: number;
 }
 
-type Child = 'world' | 'mapInfo' | 'masterInfo' | 'help';
+/** cpuInfo: 확장판 1:N의 CPU 마스터 정보 창(진영 2·3) */
+type Child = 'world' | 'mapInfo' | 'masterInfo' | 'cpuInfo' | 'help';
 
 /** 확장판(설계 2026-11-11 §7): 월드 창에 보일 맵 묶음(원작 52개 점 대신). settings.selected는 이 묶음의 차례 */
 export interface WorldMaps {
@@ -119,7 +120,8 @@ export function WorldScene({
   const layout = useMemo(() => worldLayout(client, WIN98, { help: true, chat: false }), [client]);
   const o = outer(WIN98);
   const at = (p: Point, size: Size): Rect => ({ left: p.x, top: p.y, right: p.x + size.width, bottom: p.y + size.height });
-  const arrange = (w: WindowPlaces): Record<Child, Rect> => ({ world: w.world ?? layout.world, mapInfo: at(w.mapInfo ?? layout.mapInfo, o.mapInfo), masterInfo: at(w.masterInfo ?? layout.masterInfo, o.masterInfo), help: at(w.help ?? layout.help, o.help) });
+  const shifted = (p: Point): Point => ({ x: p.x + 24, y: p.y + 24 }); // CPU 마스터 정보 창은 마스터 정보 창에서 비켜 둔다
+  const arrange = (w: WindowPlaces): Record<Child, Rect> => ({ world: w.world ?? layout.world, mapInfo: at(w.mapInfo ?? layout.mapInfo, o.mapInfo), masterInfo: at(w.masterInfo ?? layout.masterInfo, o.masterInfo), cpuInfo: at(shifted(w.masterInfo ?? layout.masterInfo), o.masterInfo), help: at(w.help ?? layout.help, o.help) });
   const [rects, setRects] = useState(() => arrange(places));
   const arrangedFor = useRef<ArrangeKey | null>(null);
   useEffect(() => {
@@ -130,13 +132,15 @@ export function WorldScene({
   const left = (r: Rect): Point => ({ x: r.left, y: r.top });
   useEffect(() => onPlaces({ world: rects.world, mapInfo: left(rects.mapInfo), masterInfo: left(rects.masterInfo), help: left(rects.help) }), [rects]);
   // 고른 맵이 있으면(결과 창 뒤 0x4516f4 끝의 0x4514a2(맵, 1)) 두 창을 다시 연다
-  const [open, setOpen] = useState({ mapInfo: settings.selected >= 0, masterInfo: settings.selected >= 0 });
+  const [open, setOpen] = useState({ mapInfo: settings.selected >= 0, masterInfo: settings.selected >= 0, cpuInfo: settings.selected >= 0 });
   const [order, setOrder] = useState<readonly Child[]>(() => (settings.selected >= 0 ? ['help', 'world', 'mapInfo', 'masterInfo'] : ['help', 'world']));
   const raise = (c: Child) => setOrder((v) => [...v.filter((k) => k !== c), c]);
-  const child = (c: Child) => ({ rect: rects[c], active: order[order.length - 1] === c, z: order.indexOf(c) + 1, metrics: WIN98, icon, onActivate: () => raise(c), onRect: (r: Rect) => setRects((v) => ({ ...v, [c]: r })) });
+  const child = (c: Child) => ({ rect: rects[c], active: order[order.length - 1] === c, z: order.indexOf(c) + 1 || order.length + 1, metrics: WIN98, icon, onActivate: () => raise(c), onRect: (r: Rect) => setRects((v) => ({ ...v, [c]: r })) });
   const [worldHover, setWorldHover] = useState(-1);
   const [mapHover, setMapHover] = useState(-1);
   const [masterHover, setMasterHover] = useState(-1);
+  const [cpuHover, setCpuHover] = useState(-1);
+  const many = settings.sides.length > 2; // 확장판 1:N
   // 깜빡임: 48ms 콜백 두 번마다 프레임 + 1(월드 0x451d83, 맵 정보 0x429e3d는 따로 센다)
   const [frames, setFrames] = useState({ world: 0, mapInfo: 0 });
   const ticks = useRef(0);
@@ -175,6 +179,7 @@ export function WorldScene({
   const worldCanvas = useRef<HTMLCanvasElement>(null);
   const mapCanvas = useRef<HTMLCanvasElement>(null);
   const masterCanvas = useRef<HTMLCanvasElement>(null);
+  const cpuCanvas = useRef<HTMLCanvasElement>(null);
   const helpCanvas = useRef<HTMLCanvasElement>(null);
   // 창마다 그림이 바뀔 때만 칠한다(깜빡임 프레임은 96ms마다)
   const mode = scenario ? scenario.mode : null;
@@ -189,6 +194,10 @@ export function WorldScene({
   useEffect(() => {
     if (open.masterInfo) paint(masterCanvas.current, masterInfoImage(art, settings.sides, settings.controllers, masterHover, editable), MASTER_INFO_W, MASTER_INFO_H);
   }, [open.masterInfo, art, settings.sides, settings.controllers, masterHover, editable, colors]);
+  useEffect(() => {
+    // 진영 2·3: 원작 마스터 정보 그림, 초상은 둘 다 진영 1 색. 마스터 정보 창을 먼저 칠한 뒤(같은 초상 페이지를 쓴다)
+    if (open.masterInfo && open.cpuInfo && many) paint(cpuCanvas.current, masterInfoImage(art, settings.sides.slice(2), settings.controllers.slice(2), cpuHover, editable, [1, 1]), MASTER_INFO_W, MASTER_INFO_H);
+  }, [open.masterInfo, open.cpuInfo, many, art, settings.sides, settings.controllers, cpuHover, editable, colors, masterHover]);
   useEffect(() => {
     help.set(helpText);
     paint(helpCanvas.current, help.image, HELP_W, HELP_H);
@@ -207,12 +216,13 @@ export function WorldScene({
       setMapHover(-1); // 새 창(0x429883)의 마우스 위는 −1
     }
     if (!open.masterInfo) setMasterHover(-1); // 새 창(0x42ad13)의 마우스 위도 −1
-    setOpen({ mapInfo: true, masterInfo: true });
+    if (!open.cpuInfo) setCpuHover(-1);
+    setOpen({ mapInfo: true, masterInfo: true, cpuInfo: true });
     setHelpText(describe(next, m));
-    const created = (['mapInfo', 'masterInfo'] as const).filter((k) => !open[k]);
+    const created = (['mapInfo', 'masterInfo', 'cpuInfo'] as const).filter((k) => !open[k] && (k !== 'cpuInfo' || many));
     setOrder((v) => mapSelectOrder<Child>(v, created, 'world'));
   };
-  const setSides = (sides: readonly SideRecord[], controllers = settings.controllers) => onSettings({ ...settings, sides: [sides[0], sides[1]], controllers });
+  const setSides = (sides: readonly SideRecord[], controllers = settings.controllers) => onSettings({ ...settings, sides: [...sides], controllers });
 
   return (
     <div className="world-scene">
@@ -237,7 +247,7 @@ export function WorldScene({
           kind="fixed"
           {...child('mapInfo')}
           onClose={() => {
-            setOpen({ mapInfo: false, masterInfo: false }); // 0x429a1c → 0x42aeb6
+            setOpen({ mapInfo: false, masterInfo: false, cpuInfo: false }); // 0x429a1c → 0x42aeb6
             endEdit();
           }}
         >
@@ -267,7 +277,7 @@ export function WorldScene({
           kind="fixed"
           {...child('masterInfo')}
           onClose={() => {
-            setOpen((v) => ({ ...v, masterInfo: false }));
+            setOpen((v) => ({ ...v, masterInfo: false, cpuInfo: false }));
             endEdit();
           }}
         >
@@ -282,6 +292,7 @@ export function WorldScene({
               setMasterHover(hit);
               const action = masterInfoClick(hit, editable);
               if (!action) return;
+              if (action === 'controller' && many && hit >> 5 !== 0) return; // 확장판 1:N: CPU 편은 CPU로 고정
               for (const n of clickSounds('masterInfo', hit)) sound.call(['ui', n]);
               const s = hit >> 5;
               const t = hit & 0x1f;
@@ -297,6 +308,36 @@ export function WorldScene({
               }
               if (action === 'controller') setSides(settings.sides, settings.controllers.map((c, k) => (k === s ? (c === 0 ? 1 : 0) : c)) as unknown as FreeBattleSetup['controllers']); // 0x42b502
               else setSides(settings.sides.map((r, k) => (k === s ? toggleItem(r, t - 2) : r))); // 0x42b4ab
+            }}
+          />
+        </MdiChild>
+      )}
+      {open.masterInfo && open.cpuInfo && many && (
+        <MdiChild title="CPU 마스터 정보" kind="fixed" {...child('cpuInfo')} onClose={() => setOpen((v) => ({ ...v, cpuInfo: false }))}>
+          <canvas
+            ref={cpuCanvas}
+            width={MASTER_INFO_W}
+            height={MASTER_INFO_H}
+            onMouseMove={(e) => !editing && setCpuHover(masterInfoHit(...point(e), editable))}
+            onMouseDown={(e) => {
+              // 확장판 1:N: 원작 마스터 정보 창과 같게, 왼쪽 진영 2·오른쪽 진영 3. 조종은 CPU로 고정
+              if (e.button !== 0 || editing) return;
+              const hit = masterInfoHit(...point(e), editable);
+              setCpuHover(hit);
+              const action = masterInfoClick(hit, editable);
+              const side = 2 + (hit >> 5);
+              if (!action || action === 'controller' || side >= settings.sides.length) return;
+              for (const n of clickSounds('masterInfo', hit)) sound.call(['ui', n]);
+              if (action === 'edit') {
+                const r = layer.element?.getBoundingClientRect();
+                const cursor = { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+                const size = dialogLayout(readDialog(exe, 0x7d), WIN98).outer;
+                const main = { left: 0, top: 0, right: layer.size.width, bottom: layer.size.height };
+                setEditing({ side, edit: editOf(settings.sides[side]), at: editDialogAt(cursor, size, main, layer.size), name: null });
+                setHelpText(descriptions[settings.sides[side].master]);
+                return;
+              }
+              setSides(settings.sides.map((r, k) => (k === side ? toggleItem(r, (hit & 0x1f) - 2) : r)));
             }}
           />
         </MdiChild>

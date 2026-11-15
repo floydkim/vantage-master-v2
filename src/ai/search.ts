@@ -33,6 +33,7 @@ import {
   summonMp,
 } from './value.ts';
 import type { SimUnit } from './world.ts';
+import { sideUnitLimit, team } from '../engine/rules/team.ts';
 
 const SELF = 5; // 범위 종류 5: 자기 칸
 const SELF_AREA = 4;
@@ -41,7 +42,6 @@ const FULL_TURNS = 0x40;
 const STAND_BY = 0;
 const ACT = 1;
 const SUMMON = 2;
-const SIDE_LIMIT = 0x19;
 
 interface Target {
   x: number;
@@ -68,7 +68,7 @@ export function locateRivals(m: Mind, side: number): void {
   let sx = 0;
   let sy = 0;
   for (const u of m.world.units) {
-    if (!u || u.side === side) continue;
+    if (!u || team(u.side) === team(side)) continue; // 확장판 1:N: 적 편만
     sx += (u.y & 1) + u.x * 2;
     sy += u.y * 2;
     n++;
@@ -224,7 +224,7 @@ function chooseAction(m: Mind, u: SimUnit, at: number): void {
     v = bestUse(m, u, s, t, A[at + SCORE], m.spellBuffer(k));
     if (A[at + SCORE] < v) take(v, ACT, s);
   }
-  if (!u.natial && m.world.sideStates[u.side].unitCount < SIDE_LIMIT) {
+  if (!u.natial && m.world.sideStates[u.side].unitCount < sideUnitLimit(m.world.sides.length, u.side)) { // 원작 0x19, 확장판 1:N은 CPU가 나눔
     const s = { type: 0, x: t.x, y: t.y };
     v = bestSummon(m, u, s);
     if (A[at + SCORE] < v) {
@@ -278,7 +278,7 @@ export function evaluate(m: Mind, index: number, lookahead: boolean): number {
         const owner = w.stones.find((s) => s.x === x && s.y === y)?.owner;
         if (owner === undefined) throw new Error(`(${x}, ${y})에 마정석이 없습니다(원작은 목록 밖을 읽음)`);
         if (owner === 0) t += 10000;
-        else if (owner - 1 !== u.side) t += fromMaster(m, owner - 1, x, y);
+        else if (team(owner - 1) !== team(u.side)) t += fromMaster(m, owner - 1, x, y); // 아군 편 마정석은 자기 것처럼
         if (u.hp < 10) t += u.natial ? u.w60 : u.w60 * 2;
       }
       const i = layer * CELLS + cell(x, y);

@@ -1,6 +1,7 @@
 // 결과 창(Battle results window, CBtlRepWnd 0x407d43)과 전투 끝 문구(0x401ec3·0x402020). 608 × 420 DIB에 바탕(DATA00 0x22·0x23, 바이트 + 0x6f),
 // 쪽 글자(그림자 (x + 1, y + 1) 색 10 뒤 본문), 마스터 그림(자세 8 이긴 진영, 9 그 밖), 단추(Prev·Next/END, 칩 2 × 2)를 그린다.
 // 값은 모두 상태 블록에 있다: 누적 분, 마정석(MP 배수 − 2), 통계 칸(STAT_*), 진영 레코드(이름·마스터·네이티얼·마법 목록)
+import { team } from '../../engine/rules/team.ts';
 import type { GameState, SideRecord } from '../../engine/state.ts';
 import { readActionNames } from '../../formats/actionTable.ts';
 import type { ExeImage } from '../../formats/exeImage.ts';
@@ -14,7 +15,7 @@ import { formatC } from './statusWindow.ts';
 
 export const RESULT_W = 608;
 export const RESULT_H = 420;
-/** 프리 배틀의 마지막 쪽(+0xc): 0 요약, 1·2 진영 0 네이티얼·마법, 3·4 진영 1. 시나리오에서 이기면 5 레벨 업(0x408447) */
+/** 원작 프리 배틀의 마지막 쪽(+0xc): 0 요약, 1·2 진영 0 네이티얼·마법, 3·4 진영 1. 시나리오에서 이기면 5 레벨 업(0x408447). 쪽 차례는 resultPages가 정하고, 이 값은 drawResultButtons의 기본값만 */
 export const LAST_PAGE = 4;
 const BACKGROUNDS = [0x22, 0x23, 0x24];
 const ITEM_CHIPS = 0x17; // 칩 0x120부터(0x4226eb(0x17, 0x12))
@@ -71,9 +72,10 @@ export function loadResultArt(exe: ExeImage, read: ReadAny, sides: readonly Side
     }
   }
   const masters = sides.map((side, n) => {
-    const layouts = new Uint16Array((8 + n) * LAYOUT_SET);
-    loadLayoutSet(read, layouts, u32(exe, MASTER_LAYOUTS + (side.master * 2 + n) * 4), 6 + n);
-    return { chips: read(u32(exe, MASTER_GRAPHICS + (side.master * 2 + n) * 4)), layout: layouts.subarray((6 + n) * LAYOUT_SET) };
+    const t = team(n); // 확장판 1:N: 그림 색은 편
+    const layouts = new Uint16Array((8 + t) * LAYOUT_SET);
+    loadLayoutSet(read, layouts, u32(exe, MASTER_LAYOUTS + (side.master * 2 + t) * 4), 6 + t);
+    return { chips: read(u32(exe, MASTER_GRAPHICS + (side.master * 2 + t) * 4)), layout: layouts.subarray((6 + t) * LAYOUT_SET) };
   });
   const items = Array.from({ length: 30 }, (_, k) => ({ name: exe.cString(u32(exe, ITEMS + k * 0x10 + 8)), description: exe.cString(u32(exe, ITEMS + k * 0x10 + 0xc)) }));
   return { backgrounds, buttons, masters, glyphs: readGlyphs(read), text: (va) => exe.cString(va), natialNames: readNatialTable(exe).map((n) => n.name), actionNames: readActionNames(exe), itemChips: read(ITEM_CHIPS), items };
@@ -101,9 +103,22 @@ export function drawResultButtons(art: ResultArt, image: Uint8Array, page: numbe
 /** 경과 일·시(2자리 수)와 분 글의 x(0x408614). 한국어판은 그 판 글의 빈칸에 맞춰 옮겼다(0x40b5c4·0x40b628·0x40b669) */
 export const elapsedColumns = (): readonly [number, number, number] => (koreanLayout() ? [128, 160, 184] : [143, 215, 242]);
 
-/** vmv2.exe 0x004084c4: 쪽 하나(바탕, 쪽 글자·그림, 단추). winner는 0·1, 무승부 −1. levelUp이 있으면 쪽 5까지 */
+export type ResultPage = { readonly kind: 'summary'; readonly sides: readonly [number, number | null] } | { readonly kind: 'natials' | 'spells'; readonly side: number } | { readonly kind: 'levelUp' };
+
+/** 쪽 차례: 요약(두 진영씩), 진영마다 네이티얼·마법, 레벨 업. 진영 둘이면 원작 쪽 0~5. 확장판 1:N은 진영마다 따로(설계 2026-11-15 §4.2) */
+export function resultPages(sides: number, levelUp: boolean): readonly ResultPage[] {
+  const pages: ResultPage[] = [];
+  for (let s = 0; s < sides; s += 2) pages.push({ kind: 'summary', sides: [s, s + 1 < sides ? s + 1 : null] });
+  for (let s = 0; s < sides; s++) pages.push({ kind: 'natials', side: s }, { kind: 'spells', side: s });
+  if (levelUp) pages.push({ kind: 'levelUp' });
+  return pages;
+}
+
+/** vmv2.exe 0x004084c4: 쪽 하나(바탕, 쪽 글자·그림, 단추). winner는 편 0·1, 무승부 −1. levelUp이 있으면 레벨 업 쪽까지 */
 export function drawResultPage(art: ResultArt, state: GameState, winner: number, page: number, hover = -1, frame = 0, levelUp: ResultLevelUp | null = null): Uint8Array {
-  const image = art.backgrounds[page === 0 ? 0 : page === 5 ? 2 : 1].slice();
+  const pages = resultPages(state.sides.length, levelUp !== null);
+  const p = pages[page];
+  const image = art.backgrounds[p.kind === 'summary' ? 0 : p.kind === 'levelUp' ? 2 : 1].slice();
   // vmv2.exe 0x0040abb0 → 0x00423bc9: 그림자 뒤 본문, 줄바꿈마다 20줄 아래
   const write = (x: number, y: number, text: string, color = TEXT) =>
     text.split('\n').forEach((line, i) => {
@@ -114,7 +129,7 @@ export function drawResultPage(art: ResultArt, state: GameState, winner: number,
   // vmv2.exe 0x0040a51a → 0x0043fb44: 4열 × 8줄, 0x7ff는 건너뛰고 0x10은 투명
   const master = (x: number, y: number, side: number) => {
     const m = art.masters[side];
-    const pose = (winner !== side ? 1 : 0) + 8;
+    const pose = (winner !== team(side) ? 1 : 0) + 8;
     for (let c = 0; c < 4; c++) {
       for (let j = 0; j < 8; j++) {
         const v = m.layout[pose * POSE + c * 8 + j];
@@ -134,7 +149,7 @@ export function drawResultPage(art: ResultArt, state: GameState, winner: number,
     for (let k = from; k <= to; k++) s += stat(side, k);
     return s;
   };
-  if (page === 0) {
+  if (p.kind === 'summary') {
     // vmv2.exe 0x00408614: 경과 일·시·분
     const e = state.elapsedMinutes;
     const [days, hours, minutes] = elapsedColumns();
@@ -142,9 +157,10 @@ export function drawResultPage(art: ResultArt, state: GameState, winner: number,
     num(days, 28, Math.trunc(e / 1440), 2);
     num(hours, 28, Math.trunc((e % 1440) / 60), 2);
     write(minutes, 28, formatC(art.text(0x45f114), e % 60));
-    [0, 1].forEach((side) => {
+    p.sides.forEach((side, column) => {
+      if (side === null) return; // 확장판 1:2 둘째 요약 쪽의 빈 칸
       // vmv2.exe 0x00408826
-      const x0 = side === 0 ? 100 : 336;
+      const x0 = column === 0 ? 100 : 336;
       [0x45f11c, 0x45f12c, 0x45f134, 0x45f144, 0x45f150, 0x45f158, 0x45f160, 0x45f168, 0x45f17c, 0x45f184, 0x45f18c, 0x45f194].forEach((va, i) => write(x0, 156 + 20 * i, art.text(va)));
       master(x0 - 24, 36, side);
       write(x0 + 64, 108, state.sides[side].name);
@@ -162,7 +178,7 @@ export function drawResultPage(art: ResultArt, state: GameState, winner: number,
         num(x0 + 96, 316 + 20 * j, Math.trunc((Math.trunc((g * 10000) / t) + 5) / 10) % 10, 1);
       }
     });
-  } else if (page === 5 && levelUp) {
+  } else if (p.kind === 'levelUp' && levelUp) {
     // vmv2.exe 0x00409c6d: 레벨(1부터)·능력치 7가지의 전(x 272)·후(x 308), 오르면 색 0x7b. 보상: 아이템 그림(0x429bfa, 칩 2 × 6)·"%s is acquired."·설명
     const before = state.sides[0];
     const after = levelUp.after;
@@ -189,10 +205,10 @@ export function drawResultPage(art: ResultArt, state: GameState, winner: number,
       write(112, 240, formatC(art.text(ACQUIRED), art.items[item].name));
       write(112, 260, art.items[item].description);
     }
-  } else {
-    const side = page < 3 ? 0 : 1;
+  } else if (p.kind !== 'levelUp') {
+    const { side } = p;
     const record = state.sides[side];
-    if (page % 2 === 1) {
+    if (p.kind === 'natials') {
       // vmv2.exe 0x00409688: 네이티얼 24종, 두 열 × 12줄
       write(24, 100, art.text(0x45f19c));
       write(312, 100, art.text(0x45f1c0));
@@ -223,7 +239,7 @@ export function drawResultPage(art: ResultArt, state: GameState, winner: number,
       }
     }
   }
-  drawResultButtons(art, image, page, hover, frame, levelUp ? 5 : LAST_PAGE);
+  drawResultButtons(art, image, page, hover, frame, pages.length - 1);
   return image;
 }
 
@@ -236,15 +252,17 @@ export interface BattleEnd {
 /**
  * vmv2.exe 0x00401ec3·0x00402020: 무승부(−1)는 무승부 글(0x45e468). 아니면 이름을 쓸 진영 = 승자가 사람이면 승자, 아니고 진 쪽이
  * 사람이면 진 쪽, 둘 다 CPU면 승자이고 "<이름> has　<Won|Lost>ed"(원작 철자). 항복은 "<항복 진영> has surrendered", 이김은 항복 진영이 사람이고 다른 진영이
- * 사람이 아닐 때만 거짓
+ * 사람이 아닐 때만 거짓. 확장판 1:N: winner·surrendered는 편, 이름은 그 편 진영 이름 모두(", "), 사람은 편 안에 사람 진영이 있는가
  */
 export function battleEndText(exe: ExeImage, state: GameState, winner: number, surrendered: number | null = null): BattleEnd {
-  const human = (side: number) => state.sideStates[side].controller === 0;
+  const members = (t: number) => state.sides.flatMap((_, s) => (team(s) === t ? [s] : []));
+  const human = (t: number) => members(t).some((s) => state.sideStates[s].controller === 0);
+  const name = (t: number) => members(t).map((s) => state.sides[s].name).join(', ');
   if (surrendered !== null) {
-    return { text: formatC(exe.cString(0x45e48c), state.sides[surrendered].name), won: !(human(surrendered) && !human(1 - surrendered)) };
+    return { text: formatC(exe.cString(0x45e48c), name(surrendered)), won: !(human(surrendered) && !human(1 - surrendered)) };
   }
   if (winner !== 0 && winner !== 1) return { text: exe.cString(0x45e468), won: false };
   const side = human(winner) ? winner : human(1 - winner) ? 1 - winner : winner;
   const won = side === winner;
-  return { text: formatC(exe.cString(0x45e458), state.sides[side].name, exe.cString(won ? 0x45e44c : 0x45e450)), won };
+  return { text: formatC(exe.cString(0x45e458), name(side), exe.cString(won ? 0x45e44c : 0x45e450)), won };
 }

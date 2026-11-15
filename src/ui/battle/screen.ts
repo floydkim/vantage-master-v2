@@ -2,6 +2,7 @@
 // 원작은 바뀐 칩만 다시 그리지만(0x43c8aa) 결과 픽셀은 모두 다시 그린 것과 같다.
 import { workGrid } from '../../engine/rules/terrain.ts';
 import type { GameState } from '../../engine/state.ts';
+import { team } from '../../engine/rules/team.ts';
 import type { ExeImage } from '../../formats/exeImage.ts';
 import type { GameMap } from '../../formats/mapData.ts';
 import { addSky, dimTerrain, type Lists, type SkyMotion, terrainLists } from './field.ts';
@@ -44,9 +45,10 @@ export function loadBattleArt(exe: ExeImage, read: ReadAny, map: GameMap): Battl
 export function loadUnitPages(art: BattleArt, state: GameState): void {
   state.units.forEach((u, slot) => {
     if (!u) return;
-    const graphic = unitGraphic(u, slot) * 2 + u.side;
+    const look = team(u.side); // 그림 색은 편(확장판 1:N의 CPU는 모두 진영 1 색)
+    const graphic = unitGraphic(u, slot, state.sides.length) * 2 + look;
     if (art.loaded[slot] === graphic) return;
-    loadUnitGraphics(art.exe, art.read, art.sheet, slot, unitGraphic(u, slot), u.side);
+    loadUnitGraphics(art.exe, art.read, art.sheet, slot, unitGraphic(u, slot, state.sides.length), look);
     art.loaded[slot] = graphic;
   });
 }

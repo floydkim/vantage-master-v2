@@ -43,7 +43,8 @@ export function decideStandard(m: Mind): void {
   const u = m.actor;
   const A = m.arena;
   const D = m.decision;
-  for (let side = 0; side < 2; side++) {
+  for (let side = 0; side < m.world.sides.length; side++) {
+    if (!m.world.alive(side)) continue; // 확장판 1:N에서 빠진 진영
     countSpellMp(m, side);
     countReserveMp(m, side);
     valueSummons(m, side);
@@ -201,7 +202,8 @@ export function decideStandard(m: Mind): void {
 export function decideNoGuard(m: Mind): void {
   const A = m.arena;
   const D = m.decision;
-  for (let side = 0; side < 2; side++) {
+  for (let side = 0; side < m.world.sides.length; side++) {
+    if (!m.world.alive(side)) continue; // 확장판 1:N에서 빠진 진영
     countSpellMp(m, side);
     countReserveMp(m, side);
     locateRivals(m, side);

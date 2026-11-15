@@ -6,7 +6,8 @@ import type { AiData } from '../../ai/world.ts';
 import type { Cell } from '../../engine/command.ts';
 import { lightPhase } from '../../engine/rules/light.ts';
 import { GRID, partByte, workGrid } from '../../engine/rules/terrain.ts';
-import { type GameState, MASTERS } from '../../engine/state.ts';
+import { type GameState, isMaster } from '../../engine/state.ts';
+import { team } from '../../engine/rules/team.ts';
 import type { ExeImage } from '../../formats/exeImage.ts';
 import { natialOf } from '../../engine/rules/summon.ts';
 import { drawText, readGlyphs } from './font.ts';
@@ -19,6 +20,11 @@ import { NO_LIMIT } from './timeLimit.ts';
 export const STATUS_W = 260;
 export const STATUS_H = 340;
 const PITCH = 0x104;
+const PANEL = 0x27; // 마스터 칸 사이 줄 수(진영 0 칸 0x34, 진영 1 칸 0x5b)
+const BAND_TOP = 90; // 진영 1 칸 띠(바탕 줄 90~128): 확장판 1:N CPU 2·3 칸의 바탕
+const BAND_END = BAND_TOP + PANEL; // CPU 칸을 끼우는 줄
+/** 확장판 1:N: 진영 1 칸 아래에 CPU 칸(39줄)을 하나씩 끼운 높이. 진영 둘이면 원작 340 */
+export const statusHeight = (sides: number): number => STATUS_H + (sides - 2) * PANEL;
 const BACKGROUND = 0x1b;
 const SHADOW = 10;
 const TEXT = 0xb;
@@ -72,7 +78,9 @@ export interface StatusView {
 }
 
 export class StatusWindow {
-  readonly image: Uint8Array;
+  /** 그림판: 원작 창 340줄, 그 아래 확장판 1:N CPU 2·3 칸 띠(내보낼 때 진영 1 칸 아래로 옮긴다) */
+  private readonly buffer: Uint8Array;
+  private readonly sides: number;
   private readonly env: StatusEnv;
   private readonly glyphs: Uint8Array;
   private readonly tables: RasterTables;
@@ -86,12 +94,10 @@ export class StatusWindow {
   private time = -1;
   private waterStage = -1;
   private waterMinutes = -1;
-  private mp0 = -1;
-  private mp1 = -1;
-  private recovery0 = -1;
-  private recovery1 = -1;
-  private upkeep0 = -1;
-  private upkeep1 = -1;
+  // 진영마다 MP·회복·유지(원작은 진영 둘)
+  private readonly mp: number[];
+  private readonly recovery: number[];
+  private readonly upkeep: number[];
   private hadUnit = 1;
   private timeOn = true;
   private timeRemaining = -1;
@@ -114,26 +120,50 @@ export class StatusWindow {
     const d = new DataView(exe.read(DEFENSE, 17 * 4).buffer);
     this.defense = Array.from({ length: 17 }, (_, i) => d.getInt32(i * 4, true));
     // vmv2.exe 0x0040b12a
-    this.image = read(BACKGROUND).slice(0, PITCH * STATUS_H);
     const { state } = view;
+    this.sides = state.sides.length;
+    const background = read(BACKGROUND);
+    this.buffer = new Uint8Array(PITCH * statusHeight(this.sides));
+    this.buffer.set(background.subarray(0, PITCH * STATUS_H));
+    for (let k = 2; k < this.sides; k++) this.buffer.set(background.subarray(BAND_TOP * PITCH, BAND_END * PITCH), (STATUS_H + (k - 2) * PANEL) * PITCH);
+    this.mp = Array<number>(this.sides).fill(-1);
+    this.recovery = Array<number>(this.sides).fill(-1);
+    this.upkeep = Array<number>(this.sides).fill(-1);
     const name = env.data.map.header.name;
     this.text(name, 0xa35, SHADOW);
     this.text(name, 0x930, TEXT);
     this.text(env.mapLabel, 0xad5, SHADOW);
     this.text(env.mapLabel, 0x9d0, TEXT);
-    this.text(state.sides[0].name, 0x35e1, SHADOW);
-    this.text(state.sides[0].name, 0x34dc, TEXT);
-    this.num(state.sides[0].maxMp, 3, 0x35a4);
-    this.text(state.sides[1].name, 0x5d7d, SHADOW);
-    this.text(state.sides[1].name, 0x5c78, TEXT);
-    this.num(state.sides[1].maxMp, 3, 0x5d40);
+    // 마스터 칸 이름·최대 MP
+    state.sides.forEach((side, s) => {
+      const d = this.shift(s) * PITCH;
+      this.text(side.name, 0x5d7d + d, SHADOW);
+      this.text(side.name, 0x5c78 + d, TEXT);
+      this.num(side.maxMp, 3, 0x5d40 + d);
+    });
     this.text(exe.cString(WORDS.def), 0x8893, TEXT);
     this.text(exe.cString(WORDS.hei), 0x9bdf, TEXT);
     this.update(view);
   }
 
+  /** 내보낼 그림(높이 statusHeight). 확장판 1:N은 CPU 2·3 칸 띠를 진영 1 칸 아래(줄 129)로 끼운다 */
+  get image(): Uint8Array {
+    if (this.sides === 2) return this.buffer;
+    const extra = (this.sides - 2) * PANEL * PITCH;
+    const out = new Uint8Array(this.buffer.length);
+    out.set(this.buffer.subarray(0, BAND_END * PITCH));
+    out.set(this.buffer.subarray(STATUS_H * PITCH), BAND_END * PITCH);
+    out.set(this.buffer.subarray(BAND_END * PITCH, STATUS_H * PITCH), BAND_END * PITCH + extra);
+    return out;
+  }
+
+  /** 진영 s 마스터 칸의 진영 1 칸 기준 줄 차이: 진영 0은 위 칸, 확장판 1:N 진영 2·3은 그림판 아래 띠 */
+  private shift(s: number): number {
+    return s < 2 ? (s - 1) * PANEL : STATUS_H + (s - 2) * PANEL - BAND_TOP;
+  }
+
   private text(s: string, at: number, color: number): void {
-    drawText(this.image, at, PITCH, s, color, this.glyphs);
+    drawText(this.buffer, at, PITCH, s, color, this.glyphs);
   }
 
   // vmv2.exe 0x00423b8c: sprintf("%*d", width, value)
@@ -143,11 +173,11 @@ export class StatusWindow {
 
   // vmv2.exe 0x0040cd4a: 칸을 열 홀짝 무늬(짝수 열 0xf5, 홀수 열 10)로
   private restore(x: number, y: number, w: number, h: number): void {
-    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) this.image[(y + r) * PITCH + x + c] = (x + c) % 2 === 0 ? 0xf5 : 10;
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) this.buffer[(y + r) * PITCH + x + c] = (x + c) % 2 === 0 ? 0xf5 : 10;
   }
 
   private fill(at: number, color: number, count: number): void {
-    this.image.fill(color, at, at + count);
+    this.buffer.fill(color, at, at + count);
   }
 
   // vmv2.exe 0x0043f8f1(통째) · 0x0043f9c3(투명 0x10 건너뜀): 전장 시트의 칩을 창에
@@ -159,7 +189,7 @@ export class StatusWindow {
       for (let c = 0; c < CHIP_W; c++) {
         const v = src[s + r * CHIP_W + c];
         if (transparent && v === TRANSPARENT) continue;
-        this.image[at + r * PITCH + c] = t ? t[v] : v;
+        this.buffer[at + r * PITCH + c] = t ? t[v] : v;
       }
     }
   }
@@ -208,7 +238,7 @@ export class StatusWindow {
     this.num(Math.trunc((r + 5) / 6), 3, 0x14130);
     const bar = this.env.exe.read(TIME_BAR, 9);
     const length = r < 0x169 ? Math.trunc((r * 2) / 6) - 1 : 0x77;
-    for (let row = 0; row < 3; row++) for (let c = length; c > 1; c--) this.image[(row + 0x141) * PITCH + 0x7b + c] = bar[((c - 2) % 3) + row * 3];
+    for (let row = 0; row < 3; row++) for (let c = length; c > 1; c--) this.buffer[(row + 0x141) * PITCH + 0x7b + c] = bar[((c - 2) % 3) + row * 3];
     if (r < 0x169) {
       this.chip(0x14067 + Math.trunc((r * 2) / 6), TIME_FLAME_TOP[r & 3], 0, true);
       this.chip(0x14c97 + Math.trunc((r * 2) / 6), TIME_FLAME_BOTTOM[r & 3], 0, true);
@@ -267,45 +297,31 @@ export class StatusWindow {
     const strip = (row: number, value: number, color: number) => {
       for (let r = 0; r < 4; r++) this.fill((row + r) * PITCH + 0xc, this.colors[color + r], value);
     };
-    const master = (side: number) => world.units.find((u, i) => u && i < MASTERS && u.side === side)!;
-    const [s0, s1] = state.sideStates;
-    if (this.mp0 !== s0.mp) {
-      this.mp0 = s0.mp;
-      this.restore(0xb4, 0x34, 0x18, 0x10);
-      this.num(s0.mp, 3, 0x3584);
-      this.restore(0xc, 0x46, BAR_MAX, 8);
-      bars(0x46, s0.mp, state.sides[0].maxMp);
-    }
-    if (this.mp1 !== s1.mp) {
-      this.mp1 = s1.mp;
-      this.restore(0xb4, 0x5b, 0x18, 0x10);
-      this.num(s1.mp, 3, 0x5d20);
-      this.restore(0xc, 0x6d, BAR_MAX, 8);
-      bars(0x6d, s1.mp, state.sides[1].maxMp);
-    }
-    const recovery0 = Math.min(master(0).magic * s0.mpMultiplier, BAR_MAX);
-    if (this.recovery0 !== recovery0) {
-      this.recovery0 = recovery0;
-      this.restore(0xc, 0x51, BAR_MAX, 4);
-      strip(0x51, recovery0, 0x10);
-    }
-    const upkeep0 = Math.min(s0.upkeep, BAR_MAX);
-    if (this.upkeep0 !== upkeep0) {
-      this.upkeep0 = upkeep0;
-      this.restore(0xc, 0x55, BAR_MAX, 4);
-      strip(0x55, upkeep0, 0x14);
-    }
-    const recovery1 = Math.min(master(1).magic * s1.mpMultiplier, BAR_MAX);
-    if (this.recovery1 !== recovery1) {
-      this.recovery1 = recovery1;
-      this.restore(0xc, 0x78, BAR_MAX, 4);
-      strip(0x78, recovery1, 0x10);
-    }
-    const upkeep1 = Math.min(s1.upkeep, BAR_MAX);
-    if (this.upkeep1 !== upkeep1) {
-      this.upkeep1 = upkeep1;
-      this.restore(0xc, 0x7c, BAR_MAX, 4);
-      strip(0x7c, upkeep1, 0x14);
+    // 진영 칸은 서로 겹치지 않아 진영마다 차례로 그려도 원작(MP 둘 → 회복·유지 둘)과 같다. 줄은 진영 1 칸 기준 + shift
+    for (let side = 0; side < this.sides; side++) {
+      const d = this.shift(side);
+      const st = state.sideStates[side];
+      const master = world.units.find((u, i) => u && isMaster(state, i) && u.side === side);
+      const mp = master ? st.mp : 0; // 확장판 1:N: 마스터가 쓰러진 CPU
+      if (this.mp[side] !== mp) {
+        this.mp[side] = mp;
+        this.restore(0xb4, 0x5b + d, 0x18, 0x10);
+        this.num(mp, 3, 0x5d20 + d * PITCH);
+        this.restore(0xc, 0x6d + d, BAR_MAX, 8);
+        bars(0x6d + d, mp, state.sides[side].maxMp);
+      }
+      const recovery = master ? Math.min(master.magic * st.mpMultiplier, BAR_MAX) : 0;
+      if (this.recovery[side] !== recovery) {
+        this.recovery[side] = recovery;
+        this.restore(0xc, 0x78 + d, BAR_MAX, 4);
+        strip(0x78 + d, recovery, 0x10);
+      }
+      const upkeep = Math.min(st.upkeep, BAR_MAX);
+      if (this.upkeep[side] !== upkeep) {
+        this.upkeep[side] = upkeep;
+        this.restore(0xc, 0x7c + d, BAR_MAX, 4);
+        strip(0x7c + d, upkeep, 0x14);
+      }
     }
   }
 
@@ -367,8 +383,8 @@ export class StatusWindow {
     this.num(unit.magicDefense, 2, 0x1026d);
     this.text(unit.statusMinutes < 1 ? formatC('%3d', unit.oa) : formatC('%3d(+%3d)', unit.oa, unit.statusMinutes), 0xf053, TEXT);
     this.text(formatC('%2d', this.rank(world, view.unit!) + 1), 0x102a3, TEXT);
-    this.chip(0xbbf0, unit.side * 0x10 + 0x1032, 0);
-    this.chip(0xbc08, unit.side * 0x10 + 0x1033, 0);
+    this.chip(0xbbf0, team(unit.side) * 0x10 + 0x1032, 0);
+    this.chip(0xbc08, team(unit.side) * 0x10 + 0x1033, 0);
     this.portrait(view, world);
     this.chip(0x1104b, unit.element + 0x1054, 0);
     this.chip(0x11c7b, unit.element + 0x1064, 0);
@@ -424,11 +440,11 @@ export class StatusWindow {
       }
     }
     for (let row = 0x28; row < 0x30; row++) {
-      this.image[at + row * PITCH] = 0xf5;
+      this.buffer[at + row * PITCH] = 0xf5;
       for (let k = 0; k < (row - 0x28) * 3 + 1; k++) {
         const v = k % 2 === 0 ? 10 : 0xf5;
-        this.image[at + row * PITCH + 1 + k] = v;
-        this.image[at + row * PITCH + 0x2f - k] = v;
+        this.buffer[at + row * PITCH + 1 + k] = v;
+        this.buffer[at + row * PITCH + 0x2f - k] = v;
       }
     }
   }

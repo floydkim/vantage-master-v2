@@ -1,4 +1,19 @@
 // 전장 창의 장면 상태 규칙(DOM 없음): 언제 창을 다시 배치하나, 언제 전투가 멈추나
+import { WIN98 } from '../frame/frame.ts';
+import { battleArrange, outer, type Point, type Rect, type Size } from '../frame/layout.ts';
+import type { WindowPlaces } from './continueData.ts';
+
+/**
+ * 전장 창들의 처음 자리: 블록의 창 자리가 다 있으면 그 자리에 배치 크기(앞 전투는 0x40e392가 확대 −1일 때만 배치, 되살리기 0x401b12 → 0x40e58f·
+ * 0x40ace3·0x40d7ae, 도움말 0x424c2a), 아니면 배치(0x40e3be). 확장판 1:N: 정보 창은 CPU 칸 extra줄만큼 길다
+ */
+export function battleRects(places: WindowPlaces, client: Size, help: boolean, extra: number): Record<'battle' | 'status' | 'help' | 'view', Rect> {
+  const w = places;
+  const o = outer(WIN98);
+  const at = (p: Point, size: Size): Rect => ({ left: p.x, top: p.y, right: p.x + size.width, bottom: p.y + size.height });
+  const r = !w.battle || !w.status || !w.view || !w.help ? battleArrange(client, WIN98, help) : { battle: w.battle, status: at(w.status, o.status), help: at(w.help, o.help), view: at(w.view, o.view) };
+  return { ...r, status: { ...r.status, bottom: r.status.bottom + extra } };
+}
 
 /** 원작에서 모달인 대화 상자: 닫기 확인 0x84·MessageBox(0x42e7f7·0x44ea4c)·슬롯 대화 상자 0x76. 정보·목록·알림 0x6f~0x82·0x73·0x74는 모달리스 */
 const MODAL = new Set(['close', 'abort', 'slots', 'writeError', 'giveup']);

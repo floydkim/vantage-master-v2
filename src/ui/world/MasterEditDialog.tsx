@@ -1,4 +1,5 @@
 import { useContext, useMemo, useRef } from 'react';
+import { team } from '../../engine/rules/team.ts';
 import { createPortal } from 'react-dom';
 import { readDescriptions } from '../../formats/descriptions.ts';
 import { readDialog } from '../../formats/dialogs.ts';
@@ -85,7 +86,7 @@ export function MasterEditDialog({
     [exe],
   );
   const { edit, side } = editing;
-  const portrait = useMemo(() => masterEditPortrait(art, edit.master, side), [art, edit.master, side]);
+  const portrait = useMemo(() => masterEditPortrait(art, edit.master, team(side)), [art, edit.master, side]); // 확장판 1:N의 CPU는 진영 1 색
   const play = (sounds: readonly number[]) => sounds.forEach((n) => sound.call(['ui', n]));
   const set = (e: MasterEdit) => onEditing({ ...editing, edit: e });
   const stats = [edit.maxMp, edit.attack, edit.defense, edit.magic, edit.magicDefense, edit.speed, edit.movement];

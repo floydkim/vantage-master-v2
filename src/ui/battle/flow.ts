@@ -6,7 +6,8 @@ import { ACT, type Cell, type Command, RETURN, STAND_BY, SUMMON } from '../../en
 import { addExp, EXP_LIMIT, MAX_LEVEL } from '../../engine/rules/combat.ts';
 import { natialOf } from '../../engine/rules/summon.ts';
 import type { TurnStep } from '../../engine/rules/turn.ts';
-import { type GameState, MASTERS, unitOf } from '../../engine/state.ts';
+import { type GameState, isMaster, unitOf } from '../../engine/state.ts';
+import { team } from '../../engine/rules/team.ts';
 import { type EngineData, SELF_RANGE, type StrikeRecord } from '../../engine/turn.ts';
 import { actingState, Attack, charge, exeScript, preloadSounds, Script, u32 } from './attack.ts';
 import { place } from './place.ts';
@@ -23,6 +24,8 @@ const CAPTURE_ART = [
   [0x11, 0x12],
   [0x13, 0x14],
 ]; // 진영별 점령 그림 → 페이지 0x2f3, 배치 → 묶음 8
+/** 점령 그림·배치: 편 색(확장판 1:N의 CPU 2·3은 진영 1 그림) */
+export const captureArt = (side: number): readonly number[] => CAPTURE_ART[team(side)];
 const EFFECT_PAGE = 0x2d5;
 const EFFECT_SET = 7;
 const MISSILE_PAGE = 0x2f3;
@@ -68,7 +71,7 @@ class TurnFlow {
     this.trace = trace;
     this.steps = steps;
     this.hooks = hooks;
-    this.masterFell = trace.some((r) => r.unit !== null && r.unit < MASTERS && r.hp < 1);
+    this.masterFell = trace.some((r) => r.unit !== null && isMaster(before, r.unit) && r.hp < 1);
   }
 
   private take<K extends TurnStep['kind']>(kind: K): Extract<TurnStep, { kind: K }> {
@@ -162,7 +165,7 @@ class TurnFlow {
     if (this.masterFell) {
       this.masterFell = false;
       const ctx = this.context();
-      this.state.units.forEach((u, i) => u && i < MASTERS && u.hp < 1 && ctx.vanish(i));
+      this.state.units.forEach((u, i) => u && isMaster(this.state, i) && u.hp < 1 && ctx.vanish(i));
       stage.continueWith(() => this.afterAction());
       return;
     }
@@ -189,6 +192,13 @@ class TurnFlow {
         stage.continueWith(() => this.afterAction());
         return;
       }
+      case 'out':
+        // 확장판 1:N: 마스터가 쓰러진 진영을 뺀다(사라짐 연출은 타격 뒤·차례 시작에서 이미 함). 그림을 치우고 판을 잇는다
+        this.next++;
+        for (const i of step.sides) this.stage.drop(i);
+        this.show(step.state);
+        this.afterAction(); // 연출 효과가 없어 기다리지 않고 바로 다음 단계(continueWith는 효과가 끝날 때 부른다)
+        return;
       case 'end':
         this.next++;
         this.finish(true);
@@ -268,7 +278,7 @@ class TurnFlow {
     place(a, stage.art.map, stage.grid);
     Object.assign(a, { key: 1, pose: 0, page: MISSILE_PAGE, set: MISSILE_SET, kind: 0, flags: 6 });
     e.sprites[3] = a;
-    const [graphic, layout] = CAPTURE_ART[side];
+    const [graphic, layout] = captureArt(side);
     placePage(stage.art.sheet, stage.art.read(graphic), MISSILE_PAGE);
     loadLayoutSet(stage.art.read, stage.art.sprites.layouts, layout, MISSILE_SET);
   }
@@ -302,8 +312,9 @@ class TurnFlow {
     e.unit = slot;
     e.sprites[2] = s;
     s.flags = 2;
-    loadUnitGraphics(stage.art.exe, stage.art.read, stage.art.sheet, slot, unitGraphic(u, slot), u.side);
-    stage.art.loaded[slot] = unitGraphic(u, slot) * 2 + u.side;
+    const graphic = unitGraphic(u, slot, this.state.sides.length);
+    loadUnitGraphics(stage.art.exe, stage.art.read, stage.art.sheet, slot, graphic, team(u.side));
+    stage.art.loaded[slot] = graphic * 2 + team(u.side);
     const a = stage.alloc();
     Object.assign(a, { ...s, key: -1, pose: 0, page: EFFECT_PAGE, set: EFFECT_SET, kind: 0, flags: s.flags | 4 });
     const b = stage.alloc();

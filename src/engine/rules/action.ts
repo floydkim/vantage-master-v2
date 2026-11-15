@@ -5,6 +5,7 @@ import type { TerrainTables } from '../../formats/terrainTable.ts';
 import type { Cell } from '../command.ts';
 import { unitOf } from '../state.ts';
 import { type Ground, inRange } from './range.ts';
+import { team } from './team.ts';
 import { GRID, step } from './terrain.ts';
 
 const HEAL = 1;
@@ -17,7 +18,7 @@ export function canTarget(g: Ground, actor: number, action: Action, target: numb
   const self = unitOf(g.state, actor);
   const t = unitOf(g.state, target);
   const ally = action.kind === HEAL || action.kind === CURE;
-  if (ally !== (self.side === t.side)) return false;
+  if (ally !== (team(self.side) === team(t.side))) return false; // 확장판 1:N: 아군 CPU는 같은 편
   return inRange(g, self.x, self.y, action, t.x, t.y);
 }
 

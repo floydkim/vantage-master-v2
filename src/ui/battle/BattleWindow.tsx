@@ -4,7 +4,8 @@ import { lightPhase } from '../../engine/rules/light.ts';
 import { natialOf } from '../../engine/rules/summon.ts';
 import { workGrid } from '../../engine/rules/terrain.ts';
 import { masDescription, readScenario, readScenarioData, resultLevelUp } from '../../engine/scenario.ts';
-import { MASTERS, unitOf } from '../../engine/state.ts';
+import { isMaster, unitOf } from '../../engine/state.ts';
+import { team } from '../../engine/rules/team.ts';
 import type { Cell, Command } from '../../engine/command.ts';
 import type { TurnStep } from '../../engine/rules/turn.ts';
 import type { StrikeRecord } from '../../engine/turn.ts';
@@ -34,7 +35,7 @@ import type { Sound } from './sound.ts';
 import { loadUiGraphics } from './sprites.ts';
 import { runCommand } from './flow.ts';
 import { Stage, walkSteps } from './stage.ts';
-import { STATUS_H, STATUS_W, StatusWindow, type StatusView } from './statusWindow.ts';
+import { STATUS_H, STATUS_W, StatusWindow, type StatusView, statusHeight } from './statusWindow.ts';
 import { Picture } from './Picture.tsx';
 import { battleTrack } from '../sound/bgm.ts';
 import { SKY_START } from './field.ts';
@@ -48,7 +49,7 @@ import { encodeSaveFile } from '../../formats/saveFile.ts';
 import { AUTOSAVE_FILE, AUTOSAVE_ID, CONTINUE_FILE, continueBlock, resumedMidTurn, type WindowPlaces } from './continueData.ts';
 import { continueRows, deleteSave, readSlotIds, writeSave } from './saveStore.ts';
 import { SlotDialog } from './SlotDialog.tsx';
-import { type ArrangeKey, battlePaused, rearrangeNeeded } from './windowState.ts';
+import { type ArrangeKey, battlePaused, battleRects, rearrangeNeeded } from './windowState.ts';
 import { decodeState } from '../../engine/state.ts';
 import { SCENE } from '../frame/frame.ts';
 import { centerDialog, dialogLayout, fitPicture, placeDialog } from '../frame/dialogLayout.ts';
@@ -63,9 +64,10 @@ import { cursorStyle, cursorStyles } from './cursors.ts';
 import { NoticeBoard } from './NoticeBoard.tsx';
 import { battleEndText, loadResultArt } from './resultWindow.ts';
 import { ResultWindow } from './ResultWindow.tsx';
-import { battleArrange, outer, type Point, type Rect, type Size, worldLayout } from '../frame/layout.ts';
+import { type Point, type Rect, type Size, worldLayout } from '../frame/layout.ts';
 import { MdiChild } from '../frame/MdiChild.tsx';
 import type { Panes } from './Play.tsx';
+
 import './battleWindow.css';
 
 type Pane = 'battle' | 'status' | 'help' | 'view';
@@ -203,6 +205,8 @@ export function BattleWindow({
       ? resumeGame(data, decodeState(resume), setup.pattern, seed) // 0x401899 → 0x401b12 → 0x40536c: 같은 차례 입력 대기
       : startGame(data, { masters: readMasterTable(exe), oa: data.oa, names: readFreeModeNames(exe) }, setup, seed),
   );
+  // 확장판 1:N: 정보 창은 CPU 칸만큼 길다(진영 수는 판 동안 그대로)
+  const statusH = statusHeight(game.result.state.sides.length);
   // 되살린 첫 차례가 이미 지형 효과를 받았으면(블록 +0x2dc = 1) 자동 저장도 하지 않는다(0x40546d)
   const resumedTurn = useRef<boolean | null>(null);
   resumedTurn.current ??= resumedMidTurn(resume);
@@ -218,14 +222,7 @@ export function BattleWindow({
     stage.options = options;
   }, [options]);
   // 창 배치: 월드 배치(0x4510ca: 도움말 창 자리) 뒤 전투 배치(0x40e3be). Window arrange(0x40e4cd)마다 다시
-  const [rects, setRects] = useState<Record<Pane, Rect>>(() => {
-    const w = places;
-    if (!w.battle || !w.status || !w.view || !w.help) return battleArrange(client, WIN98, panes.help);
-    // 블록의 창 자리: 앞 전투(0x40e392는 확대가 −1일 때만 배치)·되살리기(0x401b12 → 0x40e58f·0x40ace3·0x40d7ae, 도움말 0x424c2a)
-    const o = outer(WIN98);
-    const at = (p: Point, size: Size): Rect => ({ left: p.x, top: p.y, right: p.x + size.width, bottom: p.y + size.height });
-    return { battle: w.battle, status: at(w.status, o.status), help: at(w.help, o.help), view: at(w.view, o.view) };
-  });
+  const [rects, setRects] = useState<Record<Pane, Rect>>(() => battleRects(places, client, panes.help, statusH - STATUS_H));
   // 저장 블록의 창 구간(0x441960 + 켬·확대). 월드 쪽 칸은 월드 장면이 남긴 값(되살리기는 블록 값)
   const windowPlaces = (): WindowPlaces => {
     const world = worldLayout(client, WIN98, { help: true, chat: false });
@@ -248,7 +245,7 @@ export function BattleWindow({
   const arrangedFor = useRef<ArrangeKey | null>(null);
   useEffect(() => {
     const key = { arranged: panes.arranged, width: client.width, height: client.height };
-    if (rearrangeNeeded(arrangedFor.current, key)) setRects(battleArrange(client, WIN98, panes.help));
+    if (rearrangeNeeded(arrangedFor.current, key)) setRects(battleRects({}, client, panes.help, statusH - STATUS_H));
     arrangedFor.current = key;
   }, [panes.arranged, client.width, client.height]);
   const raise = (p: Pane) => setOrder((o) => (o[o.length - 1] === p ? o : [...o.filter((q) => q !== p), p]));
@@ -282,7 +279,7 @@ export function BattleWindow({
   const timeTables = useMemo(() => readTimeTables(exe), [exe]);
   const timer = useRef<Timer | null>(null);
   const timerSide = useRef(0);
-  const extensions = useRef<readonly [number, number]>(game.result.state.timeExtensions);
+  const extensions = useRef<readonly number[]>(game.result.state.timeExtensions);
   const iconSide = useRef(shownSide(game.result.state.sideStates.map((s) => s.controller), null));
   const timeView = (): StatusView['time'] => ({ on: timer.current !== null, remaining: timer.current?.remaining ?? 0, extensions: iconSide.current === null ? 0 : extensions.current[iconSide.current] });
   const withTime = (state: GameState): GameState => ({ ...state, timeExtensions: extensions.current });
@@ -312,7 +309,8 @@ export function BattleWindow({
       over.current = true;
       finish(side, r.state, battleEndText(exe, r.state, side).won);
     };
-    (window as unknown as { __vmv2Battle?: unknown }).__vmv2Battle = { turn, actor, side: actor === null ? null : unitOf(r.state, actor).side, phase: session?.phase ?? null, win };
+    const alive = r.state.units.slice(0, r.state.sides.length).map((m) => m !== null && m.hp >= 1); // 확장판 1:N 확인용: 진영마다 마스터가 남았는가
+    (window as unknown as { __vmv2Battle?: unknown }).__vmv2Battle = { turn, actor, side: actor === null ? null : unitOf(r.state, actor).side, phase: session?.phase ?? null, alive, win };
   }, [game, session, turn]);
 
   // 전장 창이 보이는 부분(전장 DIB 좌표, 확대를 뺀 값). 확대 x 2는 칩 48 × 24로 그린다(0x40f03c)
@@ -373,13 +371,13 @@ export function BattleWindow({
     const side = timerSide.current;
     const r = tickTimer(timeTables, game.result.state.timeLimit, t, extensions.current[side], Math.floor(performance.now()), input);
     timer.current = r.timer;
-    extensions.current = side === 0 ? [r.extensions, extensions.current[1]] : [extensions.current[0], r.extensions];
+    extensions.current = extensions.current.map((e, k) => (k === side ? r.extensions : e)); // 확장판 1:N: 진영 수 그대로
     for (const n of r.sounds) sound.call(['ui', n]);
     const w = statusWindow.current;
     const v = statusView.current;
     const view = v && { ...v, time: timeView(), water: stage.water, pose: v.unit !== null ? stage.poseOf(v.unit) : undefined }; // 전체 다시 그리기도 지금 자세·물 프레임으로
     if (w && view && r.redraw && (r.redraw === 'all' ? (w.update(view), true) : w.updateTime(view))) {
-      statusCanvas.current?.getContext('2d')?.putImageData(new ImageData(toRgba(w.image, battleColors(art, view.state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, STATUS_H), 0, 0);
+      statusCanvas.current?.getContext('2d')?.putImageData(new ImageData(toRgba(w.image, battleColors(art, view.state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, statusH), 0, 0);
     }
     return r.expired;
   };
@@ -465,7 +463,7 @@ export function BattleWindow({
     if (game.session) {
       sound.call(['ui', 5]); // 사람 입력 시작(0x4055cf)
       timerSide.current = u.side;
-      timer.current = startTimer(timeTables, game.result.state.timeLimit, game.result.actor < MASTERS, Math.floor(performance.now()));
+      timer.current = startTimer(timeTables, game.result.state.timeLimit, isMaster(game.result.state, game.result.actor), Math.floor(performance.now()));
       stage.setShade('dark', game.result.state.timeOfDay); // 0x4027e3
       setStatus(cursorStatus(data, texts, game.session) ?? ''); // 0x403bde
     }
@@ -497,7 +495,7 @@ export function BattleWindow({
         if (!draw || !statusWindow.current || !statusView.current) return;
         const view = statusView.current;
         statusWindow.current.tick({ ...view, water: stage.water, pose: view.unit !== null ? stage.poseOf(view.unit) : undefined });
-        statusCanvas.current?.getContext('2d')?.putImageData(new ImageData(toRgba(statusWindow.current.image, battleColors(art, view.state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, STATUS_H), 0, 0);
+        statusCanvas.current?.getContext('2d')?.putImageData(new ImageData(toRgba(statusWindow.current.image, battleColors(art, view.state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, statusH), 0, 0);
       });
       setTicks((t) => t + 1);
     }, TICK_MS);
@@ -646,7 +644,7 @@ export function BattleWindow({
       statusView.current = view;
       if (statusWindow.current) statusWindow.current.update({ ...view, pose: view.unit !== null ? stage.poseOf(view.unit) : undefined });
       else statusWindow.current = new StatusWindow({ exe, read, art, data, mapLabel: setup.custom?.label ?? readMapLabel(exe, setup.map) }, view);
-      ctx.putImageData(new ImageData(toRgba(statusWindow.current.image, battleColors(art, state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, STATUS_H), 0, 0);
+      ctx.putImageData(new ImageData(toRgba(statusWindow.current.image, battleColors(art, state, stage.shade, stage.flash, stage.shadeTime)), STATUS_W, statusH), 0, 0);
     });
   }, [shown, infoCell, art, data, exe, read, setup.map, run]);
 
@@ -695,7 +693,7 @@ export function BattleWindow({
   const menuItem = (item: number) => {
     if (!session || walking) return;
     const side = unitOf(session.moved, session.actor).side;
-    if (item === 2 && session.actor < MASTERS) openInfo({ kind: 'magic', list: actionsOf(data, session.moved, session.actor).spells, choice: null, texts: {}, picture: null }); // 0x41a528 경우 2
+    if (item === 2 && isMaster(session.moved, session.actor)) openInfo({ kind: 'magic', list: actionsOf(data, session.moved, session.actor).spells, choice: null, texts: {}, picture: null }); // 0x41a528 경우 2
     else if (item === 3) openInfo({ kind: 'summon', side, choice: null, level: 0, light: lightNow(), texts: {}, picture: null }); // 경우 3(진영 +0x38 전부)
     else take(chooseMenu(data, session, item + 1));
   };
@@ -714,16 +712,16 @@ export function BattleWindow({
     ...d,
     choice: type,
     texts: { ...d.texts, ...natialInfo(infoTables, type, d.level, d.light) },
-    picture: unitPortrait(art, type + 0x1a, d.side, NATIAL_PAGE),
+    picture: unitPortrait(art, type + 0x1a, team(d.side), NATIAL_PAGE),
   });
   // 0x4258ca
   const fillMagic = (d: MagicDialog, action: number): MagicDialog => ({ ...d, choice: action, texts: { ...d.texts, ...magicInfo(infoTables, action) }, picture: magicPicture(art, action) });
   // 유닛 메뉴 Detail Info(0x405f5a): 네이티얼은 0x7f(지금 레벨·밝기로 채워 연다), 마스터는 진영 레코드로 0x80
   const detailInfo = (s: NonNullable<typeof session>) => {
     const u = unitOf(s.base, s.selected!);
-    if (s.selected! >= MASTERS) return openInfo(fillNatial({ kind: 'natial', side: u.side, choice: null, level: u.level as Level, light: lightNow(), texts: {}, picture: null }, u.type));
+    if (!isMaster(s.base, s.selected!)) return openInfo(fillNatial({ kind: 'natial', side: u.side, choice: null, level: u.level as Level, light: lightNow(), texts: {}, picture: null }, u.type));
     const record = s.base.sides[u.side];
-    openInfo({ kind: 'master', side: u.side, texts: masterInfo(infoTables, record), picture: unitPortrait(art, record.master, u.side, MASTER_PAGE) });
+    openInfo({ kind: 'master', side: u.side, texts: masterInfo(infoTables, record), picture: unitPortrait(art, record.master, team(u.side), MASTER_PAGE) });
   };
   // 가장 안쪽 대화 상자 닫기(0x41b83e → 부모에 1000): 0x80은 도움말을 마스터 설명으로(0x444980), 명령 메뉴 팝업은 다시 보이며 "Choose your action."(0x41a479)
   const closeTop = (...sounds: number[]) => {
@@ -835,7 +833,7 @@ export function BattleWindow({
     setStack([]);
     setMenuAt(null);
     setStatus('');
-    setEnding({ winner, state, won });
+    setEnding({ winner, state, won }); // 확장판 1:N: 결과 창은 진영마다
     onScene(SCENE.result);
   };
   useEffect(() => {
@@ -857,8 +855,8 @@ export function BattleWindow({
   const surrender = () => {
     if ('winner' in game.result) return;
     const state = shownState.current;
-    const humans = [0, 1].filter((s) => state.sideStates[s].controller === 0);
-    const side = humans.length === 1 ? humans[0] : unitOf(game.result.state, game.result.actor).side;
+    const humans = state.sideStates.flatMap((s, i) => (s.controller === 0 ? [i] : []));
+    const side = humans.length === 1 ? humans[0] : team(unitOf(game.result.state, game.result.actor).side); // 1:N: 진 편
     over.current = true;
     timer.current = null;
     setWalking(null);
@@ -898,7 +896,7 @@ export function BattleWindow({
       )}
       {!ending && panes.status && (
         <MdiChild title={exe.cString(TITLES.status)} kind="fixed" {...child('status')} onClose={() => onPanes((p) => ({ ...p, status: false }))}>
-          <canvas className="battle-info" ref={statusCanvas} width={STATUS_W} height={STATUS_H} />
+          <canvas className="battle-info" ref={statusCanvas} width={STATUS_W} height={statusH} />
         </MdiChild>
       )}
       {panes.help && (

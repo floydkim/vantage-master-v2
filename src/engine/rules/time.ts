@@ -1,7 +1,7 @@
 // 시간 진행. vmv2.exe 0x004022d7(경과 분)과 그 안의 수위 복귀(0x00425755 → 0x0042562e)를 옮겼다.
 // 밝기가 바뀌면 원작은 네이티얼 능력치를 다시 계산하지만(0x40fe72) 실행 중 값이라 상태 블록에는 남지 않는다.
 import type { NatialType } from '../../formats/natialTable.ts';
-import { type GameState, MASTERS, type Mutable, type SideState, STAT_USED_MP, type UnitRecord } from '../state.ts';
+import { type GameState, type Mutable, type SideState, STAT_USED_MP, type UnitRecord } from '../state.ts';
 
 const DAY_MINUTES = 0x5a0;
 const ELAPSED_WRAP = 0x22ce0; // 99일
@@ -48,7 +48,7 @@ function returnWater(state: GameState, minutes: number): Pick<GameState, 'waterL
 export function advanceTime(state: GameState, natials: readonly NatialType[], minutes: number): AdvanceResult {
   const units: (Mutable<UnitRecord> | null)[] = state.units.map((u) => u && { ...u });
   const sideStates: Mutable<SideState>[] = state.sideStates.map((s) => ({ ...s }));
-  const usedMp = [state.stats[0][STAT_USED_MP], state.stats[1][STAT_USED_MP]];
+  const usedMp = state.stats.map((list) => list[STAT_USED_MP]);
   for (const u of units) {
     if (!u) continue;
     if (u.statusMinutes < 1) u.oa -= minutes;
@@ -65,7 +65,8 @@ export function advanceTime(state: GameState, natials: readonly NatialType[], mi
   let victim: Mutable<UnitRecord> | undefined;
   const hours = Math.trunc((state.timeOfDay + minutes) / 60) - Math.trunc(state.timeOfDay / 60);
   for (let h = hours; h > 0; h--) {
-    for (let side = 0; side < 2; side++) {
+    for (let side = 0; side < state.sides.length; side++) {
+      if (state.sides.length > 2 && !units[side]) continue; // 확장판 1:N에서 빠진 진영(마스터 칸이 빔). 진영 둘이면 원작 그대로
       const s = sideStates[side];
       s.mp += state.sides[side].magic * s.mpMultiplier - s.upkeep;
       usedMp[side] += s.upkeep;
@@ -75,7 +76,7 @@ export function advanceTime(state: GameState, natials: readonly NatialType[], mi
         while (s.mp < 0) {
           let best = NO_ORDER;
           let found: Mutable<UnitRecord> | undefined;
-          for (const u of units.slice(MASTERS)) {
+          for (const u of units.slice(state.sides.length)) {
             if (u && u.side === side && u.summonOrder < best && last < u.summonOrder) {
               best = u.summonOrder;
               found = u;
@@ -103,8 +104,8 @@ export function advanceTime(state: GameState, natials: readonly NatialType[], mi
     state: {
       ...state,
       units,
-      sideStates: [sideStates[0], sideStates[1]],
-      stats: [0, 1].map((n) => state.stats[n].map((x, k) => (k === STAT_USED_MP ? usedMp[n] : x))) as [number[], number[]],
+      sideStates,
+      stats: state.stats.map((list, n) => list.map((x, k) => (k === STAT_USED_MP ? usedMp[n] : x))),
       timeOfDay: (state.timeOfDay + minutes) % DAY_MINUTES,
       elapsedMinutes: (state.elapsedMinutes + minutes) % ELAPSED_WRAP,
       ...returnWater(state, minutes),

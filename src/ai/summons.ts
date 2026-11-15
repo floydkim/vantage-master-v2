@@ -19,6 +19,7 @@ import {
   threatTo,
 } from './value.ts';
 import type { SimUnit } from './world.ts';
+import { team } from '../engine/rules/team.ts';
 
 const HEAL = 1;
 const STATUS = 2;
@@ -58,7 +59,7 @@ export function valueSummons(m: Mind, side: number): void {
     if (!u || !u.natial) continue;
     const magic = w.data.natials[u.type - 1].magicAction;
     const kind = m.action(magic).kind;
-    if (u.side === side) {
+    if (team(u.side) === team(side)) {
       if (kind === HEAL) heal = (heal + healAmount(m, u, magic) * 2) | 0;
       else if (kind === CURE) cure += 0xa00;
     } else if (kind === STATUS) status = (status + idiv(Math.imul(statusMinutes(m, u, magic), 0xa00), 100)) | 0;
@@ -79,14 +80,14 @@ export function valueSummons(m: Mind, side: number): void {
     let weights = 0x9c4;
     if (magic === 0 || (kind !== 0 && kind !== STATUS)) {
       for (const u of w.units) {
-        if (!u || u.temp || u.side === side) continue;
+        if (!u || u.temp || team(u.side) === team(side)) continue;
         sum = (sum + actionValue(m, t, t.attackAction, u)) | 0;
         weights = (weights + u.w60) | 0;
       }
       sum = (sum + bareValue(m, t, t.attackAction)) | 0;
     } else {
       for (const u of w.units) {
-        if (!u || u.temp || u.side === side) continue;
+        if (!u || u.temp || team(u.side) === team(side)) continue;
         sum = (sum + Math.max(actionValue(m, t, t.attackAction, u), actionValue(m, t, magic, u))) | 0;
         weights = (weights + u.w60) | 0;
       }
@@ -119,7 +120,7 @@ function settleAfterPlay(m: Mind, u: SimUnit): void {
     const d = distance(u, t.x, t.y);
     if (t.hp < 10) t.hp = Math.min(t.hp + sar(d, 2), 10);
     if (t.statusMinutes > 0) t.statusMinutes = Math.max(t.statusMinutes - d * 10, 0);
-    if (t.side === u.side) {
+    if (team(t.side) === team(u.side)) {
       let v = idiv(t.w60 << 8, distance(u, t.x, t.y) + 0xc);
       if (!t.natial) v = sar(v, 8);
       if (bestValue < v) {

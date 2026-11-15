@@ -26,7 +26,7 @@ it('전장 화면이 원작과 같다(픽스처 전부)', () => {
     const grid = workGrid(map, state);
     const sheet = buildSheet(exe, read, map);
     const graphics = loadSpriteGraphics(exe, read, sheet);
-    state.units.forEach((u, slot) => u && loadUnitGraphics(exe, read, sheet, slot, unitGraphic(u, slot), u.side));
+    state.units.forEach((u, slot) => u && loadUnitGraphics(exe, read, sheet, slot, unitGraphic(u, slot, state.sides.length), u.side));
     const { lists, open } = terrainLists(sheet, map, grid, c.args.water);
     addSky(sheet, lists, open, skyAfter(sheet.sky, c.args.skyTicks));
     addSprites(lists, graphics, state.units.flatMap((u, slot) => (u ? [unitSprite(map, grid, u, slot)] : [])));

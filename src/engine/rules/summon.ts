@@ -54,7 +54,7 @@ export function summonNatial(oa: OaTables, natials: readonly NatialType[], state
     animation: 0,
     type,
     side: m.side,
-    summonOrder: state.sideStates[0].unitCount + state.sideStates[1].unitCount,
+    summonOrder: state.sideStates.reduce((n, s) => n + s.unitCount, 0),
     level: 0,
     hp: START_HP,
     oa: oaCost(oa, natial.speed[0], MOVED, 0),
@@ -63,10 +63,10 @@ export function summonNatial(oa: OaTables, natials: readonly NatialType[], state
     status: 0,
   };
   const units = [...state.units];
-  const free = units.indexOf(null);
+  const free = units.indexOf(null, state.sides.length); // 1:N에서 빠진 진영의 마스터 칸은 비어도 다시 쓰지 않는다
   if (free < 0) units.push(unit);
   else units[free] = unit;
   const grow = (s: SideState, n: number): SideState =>
     n === m.side ? { ...s, unitCount: s.unitCount + 1, upkeep: s.upkeep + upkeepOf(natials, type) } : s;
-  return { ...state, units, sideStates: [grow(state.sideStates[0], 0), grow(state.sideStates[1], 1)] };
+  return { ...state, units, sideStates: state.sideStates.map(grow) };
 }

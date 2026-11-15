@@ -5,7 +5,8 @@ import type { ExeImage } from '../../formats/exeImage.ts';
 import type { GameMap } from '../../formats/mapData.ts';
 import type { Light, NatialType } from '../../formats/natialTable.ts';
 import { TERRAIN_KINDS } from '../../formats/terrainTable.ts';
-import { type GameState, MASTERS, unitOf } from '../state.ts';
+import { type GameState, isMaster, unitOf } from '../state.ts';
+import { team } from './team.ts';
 import { cdiv } from './cint.ts';
 import { natialStats } from './natialStats.ts';
 import { GRID, partByte } from './terrain.ts';
@@ -74,7 +75,7 @@ export function fighterOf(
 ): Fighter {
   const u = unitOf(state, index);
   const base = { side: u.side, x: u.x, y: u.y, direction: u.direction, hp: u.hp, exp: u.exp, statusMinutes: u.statusMinutes };
-  if (index < MASTERS) {
+  if (isMaster(state, index)) {
     const s = state.sides[u.side];
     return { ...base, natial: false, attack: s.attack, defense: s.defense, magic: s.magic, magicDefense: s.magicDefense, element: 0, expValue: MASTER_EXP_VALUE };
   }
@@ -140,7 +141,7 @@ export function damageExp(tables: CombatTables, attacker: Fighter, target: Fight
   if (!attacker.natial) return 0;
   let amount = dealt;
   let k: number;
-  if (attacker.side === target.side) {
+  if (team(attacker.side) === team(target.side)) {
     if (dealt >= 0) return 0;
     k = 0x6c;
     amount = target.hp - dealt < MAX_HP + 1 ? -dealt : MAX_HP - target.hp;
@@ -156,7 +157,7 @@ export function damageExp(tables: CombatTables, attacker: Fighter, target: Fight
 export function statusExp(tables: CombatTables, attacker: Fighter, target: Fighter, minutes: number): number {
   if (!attacker.natial) return 0;
   let v = minutes - target.statusMinutes;
-  if (attacker.side === target.side) v = -v;
+  if (team(attacker.side) === team(target.side)) v = -v;
   const div = expDivisor(tables, attacker, target);
   return cdiv(target.expValue * v * 3 - 1 + div, div);
 }

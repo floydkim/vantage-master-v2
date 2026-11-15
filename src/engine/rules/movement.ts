@@ -4,11 +4,12 @@
 // +0x14+k 비용 k로 도착하기 전 비용, +0x1e 표시. 플래그: 1 들어갈 수 없음(적), 2 멈출 수 없음(유닛·지형), 4 ZOC(더 못 감), 8 도달.
 import type { NatialType } from '../../formats/natialTable.ts';
 import { BLOCKED, DIRECTIONS, FLY, type TerrainTables } from '../../formats/terrainTable.ts';
-import { type GameState, MASTERS, unitOf } from '../state.ts';
+import { type GameState, isMaster, unitOf } from '../state.ts';
+import { team } from './team.ts';
 import { CELL_SIZE, CELLS, GRID } from './terrain.ts';
 
 const BUCKETS = 10;
-const MASTER_MOVE_TYPE = 1; // 0x40f696
+export const MASTER_MOVE_TYPE = 1; // 0x40f696
 
 export interface Mover {
   readonly moveType: number;
@@ -18,7 +19,7 @@ export interface Mover {
 /** 유닛의 이동 타입과 이동력: 마스터는 이동 타입 1과 진영 레코드 이동력, 네이티얼은 네이티얼 표 (0x40f696, 0x40fc66) */
 export function moverOf(state: GameState, natials: readonly NatialType[], index: number): Mover {
   const u = unitOf(state, index);
-  if (index < MASTERS) return { moveType: MASTER_MOVE_TYPE, movement: state.sides[u.side].movement };
+  if (isMaster(state, index)) return { moveType: MASTER_MOVE_TYPE, movement: state.sides[u.side].movement };
   const natial = natials[u.type - 1];
   if (!natial) throw new RangeError(`네이티얼 종류 ${u.type}이 표에 없습니다`);
   return { moveType: natial.moveType, movement: natial.movement };
@@ -56,12 +57,12 @@ export class RangeSearch {
       if (!u) continue;
       const at = cellAt(u.x, u.y);
       if (i !== index) w[at + 0x12] |= 2;
-      if (u.side !== self.side && mover.moveType !== FLY) w[at + 0x12] |= 1;
+      if (team(u.side) !== team(self.side) && mover.moveType !== FLY) w[at + 0x12] |= 1;
     }
     if (mover.moveType !== FLY) {
       // 상태 이상이 없는 적의 이웃 칸은 ZOC
       for (const u of units) {
-        if (!u || u.side === self.side || u.statusMinutes !== 0) continue;
+        if (!u || team(u.side) === team(self.side) || u.statusMinutes !== 0) continue;
         const at = cellAt(u.x, u.y);
         for (let d = 0; d < DIRECTIONS; d++) if ((w[at + 2 + d] << 24) >> 24 < BLOCKED) w[this.neighbor(at, d) + 0x12] |= 4;
       }

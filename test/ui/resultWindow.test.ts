@@ -4,10 +4,11 @@ import { readScenarioData, resultLevelUp } from '../../src/engine/scenario.ts';
 import { decodeState } from '../../src/engine/state.ts';
 import { readMasterTable } from '../../src/formats/masterTable.ts';
 import { dibColors, resultPalette } from '../../src/ui/battle/palette.ts';
-import { battleEndText, drawResultButtons, drawResultPage, loadResultArt, RESULT_W, resultHit } from '../../src/ui/battle/resultWindow.ts';
+import { battleEndText, drawResultButtons, drawResultPage, loadResultArt, RESULT_W, resultHit, resultPages } from '../../src/ui/battle/resultWindow.ts';
 import { byteKey } from '../../src/i18n/ko.ts';
 import { inflateBlock, readGolden } from '../engine/block.ts';
 import { exe, read } from './screenCases.ts';
+import { startMany } from '../engine/many.ts';
 
 interface ResultCase {
   readonly kind?: 'scenario';
@@ -82,6 +83,65 @@ describe('결과 창', () => {
     expect({ ...draw, text: byteKey(draw.text) }).toEqual({ text: 'f3d3d809ffafb88f', won: false }); // 무승부 글(원작 문장은 해시로)
     expect(battleEndText(exe, as(0, 1), 1, 0)).toEqual({ text: `${a} has surrendered`, won: false });
     expect(battleEndText(exe, as(0, 0), 1, 0)).toEqual({ text: `${a} has surrendered`, won: true });
+  });
+
+  it('확장판 1:N 전투 끝 문구: 고른 편의 진영 이름을 모두 ", "로 잇는다(항복도)', () => {
+    const s0 = startMany(0, 3).state;
+    const as = (c0: number) => ({ ...s0, sideStates: s0.sideStates.map((st, k) => ({ ...st, controller: k === 0 ? c0 : 1 })) });
+    const [a, b, c, d] = s0.sides.map((s) => s.name);
+    const cpus = `${b}, ${c}, ${d}`;
+    expect(battleEndText(exe, as(0), 0)).toEqual({ text: `${a} has\xa1\xa1Woned`, won: true });
+    expect(battleEndText(exe, as(0), 1)).toEqual({ text: `${a} has\xa1\xa1Losted`, won: false });
+    expect(battleEndText(exe, as(1), 1)).toEqual({ text: `${cpus} has\xa1\xa1Woned`, won: true });
+    expect(battleEndText(exe, as(1), 1, 1)).toEqual({ text: `${cpus} has surrendered`, won: true });
+    expect(battleEndText(exe, as(0), 1, 0)).toEqual({ text: `${a} has surrendered`, won: false });
+  });
+
+  it('확장판 1:N 결과 쪽 목록: 요약은 두 진영씩, 그 뒤 진영마다 네이티얼·마법(진영 둘이면 원작 차례)', () => {
+    expect(resultPages(2, true)).toEqual([
+      { kind: 'summary', sides: [0, 1] },
+      { kind: 'natials', side: 0 },
+      { kind: 'spells', side: 0 },
+      { kind: 'natials', side: 1 },
+      { kind: 'spells', side: 1 },
+      { kind: 'levelUp' },
+    ]);
+    expect(resultPages(4, false).length).toBe(10);
+    expect(resultPages(3, false).slice(0, 3)).toEqual([{ kind: 'summary', sides: [0, 1] }, { kind: 'summary', sides: [2, null] }, { kind: 'natials', side: 0 }]);
+  });
+
+  it('확장판 1:N 결과 창: CPU마다 쪽이 [진영 0, 그 CPU] 2진영 상태의 원작 쪽과 같다(단추 띠 빼고)', () => {
+    const s0 = startMany(0, 3).state;
+    const state = { ...s0, stats: s0.stats.map((list, n) => list.map((_, k) => (n + 1) * 3 + (k % 7))), sideStates: s0.sideStates.map((st, n) => ({ ...st, mpMultiplier: 2 + n })) };
+    const pair = (k: number) => ({
+      ...state,
+      sides: [state.sides[0], state.sides[k]],
+      sideStates: [state.sideStates[0], state.sideStates[k]],
+      stats: [state.stats[0], state.stats[k]],
+      timeExtensions: [state.timeExtensions[0], state.timeExtensions[k]],
+      units: [state.units[0], { ...state.units[k]!, side: 1 }],
+    });
+    const art = loadResultArt(exe, read, state.sides);
+    const body = (img: Uint8Array) => bands(img).slice(0, 31);
+    for (const winner of [0, 1]) {
+      expect(body(drawResultPage(art, state, winner, 0)), `요약 ${winner}`).toEqual(body(drawResultPage(loadResultArt(exe, read, pair(1).sides), pair(1), winner, 0)));
+      for (const k of [1, 2, 3]) {
+        const two = pair(k);
+        const art2 = loadResultArt(exe, read, two.sides);
+        expect(body(drawResultPage(art, state, winner, 2 + 2 * k)), `네이티얼 ${k}`).toEqual(body(drawResultPage(art2, two, winner, 3)));
+        expect(body(drawResultPage(art, state, winner, 3 + 2 * k)), `마법 ${k}`).toEqual(body(drawResultPage(art2, two, winner, 4)));
+      }
+    }
+    expect(body(drawResultPage(art, state, 1, 1))).not.toEqual(body(drawResultPage(art, state, 1, 0)));
+  });
+
+  it('확장판 1:2 결과 창 둘째 요약 쪽: 진영 2는 왼쪽, 빈 오른쪽 칸은 바탕 그대로', () => {
+    const state = startMany(0, 2).state;
+    const art = loadResultArt(exe, read, state.sides);
+    const image = drawResultPage(art, state, 1, 1);
+    const right = (img: Uint8Array) => Array.from({ length: 330 }, (_, r) => crc32(img.subarray((36 + r) * RESULT_W + 300, (37 + r) * RESULT_W)));
+    expect(right(image)).toEqual(right(art.backgrounds[0]));
+    expect(crc32(image.subarray(36 * RESULT_W, 360 * RESULT_W))).not.toBe(crc32(art.backgrounds[0].subarray(36 * RESULT_W, 360 * RESULT_W)));
   });
 
   it('시나리오에서 이기면(0x4080ac·0x408447) 레벨 + 1 < 40일 때 쪽 5(레벨·능력치 전후, 오르면 색 0x7b, 보상 그림·"%s is acquired."·설명, 0x409c6d), 쪽 4 단추는 Next', () => {

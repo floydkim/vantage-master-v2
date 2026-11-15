@@ -7,7 +7,8 @@ import { inArea, straightSight } from '../../engine/rules/range.ts';
 import { GRID, partByte } from '../../engine/rules/terrain.ts';
 import { type EngineData, facing } from '../../engine/turn.ts';
 import type { StrikeRecord } from '../../engine/turn.ts';
-import { type GameState, MASTERS, unitOf } from '../../engine/state.ts';
+import { type GameState, isMaster, unitOf } from '../../engine/state.ts';
+import { team } from '../../engine/rules/team.ts';
 import type { Action } from '../../formats/actionTable.ts';
 import { scriptLength } from '../../formats/effectScript.ts';
 import { fromWorld, type MutableSprite, nudge, place, polar, toWorld } from './place.ts';
@@ -293,7 +294,7 @@ export class Attack {
     if (r.special.units) {
       r.special.units.forEach((u, i) => u && (this.status[i] = u.status));
       const side = unitOf(this.state, this.actor).side;
-      this.state.units.forEach((u, i) => u && i >= MASTERS && u.side === side && this.damageNumber(stage.unitSprite(i)!, -1));
+      this.state.units.forEach((u, i) => u && !isMaster(this.state, i) && u.side === side && this.damageNumber(stage.unitSprite(i)!, -1));
     }
     if (r.special.waterLevel !== undefined) for (const p of stage.pool) if (!(p.flags & 0x84)) place(p, stage.art.map, stage.grid);
     this.onHit(r);
@@ -328,7 +329,7 @@ export class Attack {
     const kind = act.kind === HEAL ? 2 : act.rangeKind === 1 || act.rangeKind === 2 ? 1 : part ? 1 : 0;
     if (act.kind === DAMAGE && (act.rangeKind === 1 || act.rangeKind === 2) && act.sub === 0) stage.sounds.push(['play', 3]);
     if (!part) this.damageNumber(sprite, r.damage);
-    const died = !part && r.hp === 0 && r.unit >= MASTERS;
+    const died = !part && r.hp === 0 && !isMaster(this.state, r.unit);
     const u = unitOf(this.state, r.unit);
     const angle = origin.x === u.x && origin.y === u.y ? sprite.direction * 60 : Math.trunc(angleOf(origin, u));
     this.reaction(r.unit, angle, kind, died);
@@ -403,7 +404,7 @@ export class Attack {
     const { stage } = this;
     const u = unitOf(this.state, slot);
     const body = stage.unitSprite(slot)!;
-    if (slot >= MASTERS) {
+    if (!isMaster(this.state, slot)) {
       const fade = new Script(this, exeScript(stage, NATIAL_FADE));
       fade.flags = 0x10;
       fade.sprites[2] = body;
@@ -413,10 +414,10 @@ export class Attack {
     stage.sounds.push(['load', 0xd0088, 0], ['load', 0xd0087, 1]);
     Object.assign(body, { kind: 0, overlay: 0, tint: 0 });
     const a = stage.alloc();
-    Object.assign(a, { ...body, key: 1, pose: 0, page: u.side * 0x1e + UI_PAGE, set: u.side + 6, kind: 0, flags: 6 });
+    Object.assign(a, { ...body, key: 1, pose: 0, page: team(u.side) * 0x1e + UI_PAGE, set: team(u.side) + 6, kind: 0, flags: 6 });
     const b = stage.alloc();
     Object.assign(b, { ...a, key: 1, pose: 4, flags: 6 });
-    const graphic = unitGraphic(u, slot) * 2 + u.side;
+    const graphic = unitGraphic(u, slot, this.state.sides.length) * 2 + team(u.side);
     placePage(stage.art.sheet, stage.art.read(u32(stage.art.exe, VANISH_GRAPHICS + graphic * 4)), b.page);
     loadLayoutSet(stage.art.read, stage.art.sprites.layouts, u32(stage.art.exe, VANISH_LAYOUTS + graphic * 4), b.set);
     stage.addEffect(new Vanish(stage, body, a, b));
@@ -741,8 +742,8 @@ export function charge(attack: Attack, actor: number, m: Script): Charge {
   body.kind = 0;
   const copy = stage.alloc();
   Object.assign(copy, { ...body, pose: body.direction * 3, page: UI_PAGE, set: 6, counter: 0, flags: 2 });
-  const graphic = unitGraphic(u, actor);
-  loadArt(stage, CAST_GRAPHICS + (graphic * 2 + u.side) * 4, CAST_LAYOUTS + (graphic * 2 + u.side) * 4, UI_PAGE, 6);
+  const graphic = unitGraphic(u, actor, attack.state.sides.length);
+  loadArt(stage, CAST_GRAPHICS + (graphic * 2 + team(u.side)) * 4, CAST_LAYOUTS + (graphic * 2 + team(u.side)) * 4, UI_PAGE, 6);
   const glow = stage.alloc();
   Object.assign(glow, { ...body, key: 3, pose: 0, page: MISSILE_PAGE, set: MISSILE_SET, flags: 6 });
   placePage(stage.art.sheet, stage.art.read(CHARGE_GRAPHIC), MISSILE_PAGE);
@@ -797,11 +798,14 @@ function actorScript(attack: Attack, actor: number, target: Cell, graphics: numb
   Object.assign(shown, { ...copy, key: 1 });
   e.sprites[0] = copy;
   e.sprites[1] = shown;
-  const graphic = unitGraphic(u, actor);
-  loadArt(stage, graphics + (graphic * 2 + u.side) * 4, layouts + (graphic * 2 + u.side) * 4, UI_PAGE, 6);
+  const graphic = unitGraphic(u, actor, attack.state.sides.length);
+  loadArt(stage, graphics + (graphic * 2 + team(u.side)) * 4, layouts + (graphic * 2 + team(u.side)) * 4, UI_PAGE, 6);
   loadScript(e, stage, scripts + graphic * 4);
   return e;
 }
+
+/** 행동 효과 그림·배치 표 칸: 행동 × 2 + 편 색(확장판 1:N의 CPU 2·3은 진영 1 그림) */
+export const effectArt = (action: number, side: number): [number, number] => [EFFECT_GRAPHICS + (action * 2 + team(side)) * 4, EFFECT_LAYOUTS + (action * 2 + team(side)) * 4];
 
 // vmv2.exe 0x00413c45: 칸에 효과 그림 둘(키 −2 페이지 0x2d5 묶음 7, 그 사본 자세 + 1)과 투사체 자리 그림(0x2f3 묶음 8 키 −1), 행동 스크립트
 function effectAt(attack: Attack, caster: number, action: number, cell: Cell): Script {
@@ -818,7 +822,7 @@ function effectAt(attack: Attack, caster: number, action: number, cell: Cell): S
   Object.assign(a, { key: -2, page: EFFECT_PAGE, set: EFFECT_SET, flags: 6 });
   const b = stage.alloc();
   Object.assign(b, { ...a, pose: a.pose + 1 });
-  loadArt(stage, EFFECT_GRAPHICS + (action * 2 + side) * 4, EFFECT_LAYOUTS + (action * 2 + side) * 4, b.page, b.set);
+  loadArt(stage, ...effectArt(action, side), b.page, b.set);
   loadScript(m, stage, ACTION_SCRIPTS + action * 4);
   const c = stage.alloc();
   Object.assign(c, { ...a, page: MISSILE_PAGE, set: MISSILE_SET, key: -1 }); // 그림 표 0x483924·0x483a34는 bss(0)라 읽지 않는다
@@ -847,7 +851,7 @@ export function act(stage: Stage, data: EngineData, state: GameState, actor: num
   const a = data.actions[action];
   const attack = new Attack(stage, data, state, actor, a, target, trace, onHit);
   const u = unitOf(state, actor);
-  const graphic = unitGraphic(u, actor);
+  const graphic = unitGraphic(u, actor, state.sides.length);
   const body = stage.unitSprite(actor)!;
   switch (a.effect) {
     case 0: {
@@ -857,7 +861,7 @@ export function act(stage: Stage, data: EngineData, state: GameState, actor: num
         Object.assign(s, { ...body, page: MISSILE_PAGE, set: MISSILE_SET, flags: 6 });
         const m = new Missile(attack, s, toWorld(body), target);
         stage.addEffect(m);
-        loadMissileArt(stage, MISSILE_GRAPHICS, MISSILE_LAYOUTS, graphic, u.side, m.aim(a.arcHeight));
+        loadMissileArt(stage, MISSILE_GRAPHICS, MISSILE_LAYOUTS, graphic, team(u.side), m.aim(a.arcHeight));
         e.projectile = m;
       }
       break;
@@ -890,7 +894,7 @@ export function act(stage: Stage, data: EngineData, state: GameState, actor: num
       const q = new Missile(attack, s, toWorld(body), target);
       stage.addEffect(q);
       const angle = a.rangeKind === 1 ? q.aim(a.arcHeight) : q.aimStraight(a.arcHeight);
-      loadMissileArt(stage, MAGIC_MISSILE_GRAPHICS, MAGIC_MISSILE_LAYOUTS, graphic, u.side, angle);
+      loadMissileArt(stage, MAGIC_MISSILE_GRAPHICS, MAGIC_MISSILE_LAYOUTS, graphic, team(u.side), angle);
       actorScript(attack, actor, target, CAST_GRAPHICS, CAST_LAYOUTS, CAST_SCRIPTS).projectile = q;
       q.magic = effectAt(attack, actor, action, target);
       break;

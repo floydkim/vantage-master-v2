@@ -6,7 +6,8 @@ import { lightPhase } from '../engine/rules/light.ts';
 import { type Mover, type Occupant, RangeSearch } from '../engine/rules/movement.ts';
 import { natialStats } from '../engine/rules/natialStats.ts';
 import { cellHeights, GRID, partByte, STONE_PART_STEP, terrainGraph, workGrid } from '../engine/rules/terrain.ts';
-import { type GameState, MASTERS, type SideRecord } from '../engine/state.ts';
+import { type GameState, type SideRecord } from '../engine/state.ts';
+import { enemyOf, team } from '../engine/rules/team.ts';
 import type { EngineData } from '../engine/turn.ts';
 import type { AiWeight } from './analysis.ts';
 
@@ -99,7 +100,7 @@ interface Saved {
 
 export class World {
   readonly data: AiData;
-  readonly sides: readonly [SideRecord, SideRecord];
+  readonly sides: readonly SideRecord[];
   /** 실행 중 유닛 표. 사라진 칸(플래그 0x8000)은 null. 길이가 쓰는 칸 수(0x47a398) */
   units: (SimUnit | null)[];
   /** 칸마다 레코드 하나(원작 포인터는 칸 주소라 되돌리거나 다시 써도 같은 레코드를 가리킨다) */
@@ -155,7 +156,7 @@ export class World {
         height: this.cellHeight(u.x, u.y),
         direction: u.direction,
       };
-      if (i < MASTERS) {
+      if (i < state.sides.length) {
         const s = state.sides[u.side];
         return {
           ...base,
@@ -213,7 +214,8 @@ export class World {
   /** 마정석 소유를 바꾸고 그 칸 작업 격자를 고친다(0x401401이 칸만 고치는 것과 같다) */
   setStoneOwner(stone: SimStone, owner: number): void {
     const c = stone.y * GRID + stone.x;
-    this.grid[c] += (owner - stone.owner) * STONE_PART_STEP;
+    const look = (o: number) => (o === 0 ? 0 : team(o - 1) + 1); // 그림은 편 색(workGrid와 같게)
+    this.grid[c] += (look(owner) - look(stone.owner)) * STONE_PART_STEP;
     this.heights[c] = partByte(this.data.map, this.grid[c], 0x61);
     stone.owner = owner;
     this.gridKey = this.gridKeyOf();
@@ -291,7 +293,7 @@ export class World {
 
   /** 유닛 표의 첫 빈 칸, 없으면 끝(최대 51칸)에 u의 값을 두고 그 칸 레코드를 돌려준다 (vmv2.exe 0x0040f47e) */
   allocate(u: SimUnit): SimUnit {
-    let i = this.units.indexOf(null);
+    let i = this.units.indexOf(null, this.sides.length); // 1:N에서 빠진 진영의 마스터 칸은 다시 쓰지 않는다
     if (i < 0) {
       if (this.units.length >= 0x33) throw new Error('유닛 표가 가득 찼습니다(원작은 널 포인터를 씀)');
       i = this.units.length;
@@ -310,11 +312,21 @@ export class World {
 
   /** 진영 마스터(진영 상태 +0x14) */
   master(side: number): SimUnit {
-    for (let i = 0; i < MASTERS; i++) {
+    for (let i = 0; i < this.sides.length; i++) {
       const m = this.units[i];
       if (m && m.side === side) return m;
     }
     throw new Error(`진영 ${side}의 마스터가 없습니다`);
+  }
+
+  /** 진영이 판에 남았는가(확장판 1:N에서 빠지면 마스터 칸이 빈다). 진영 둘이면 늘 참 */
+  alive(side: number): boolean {
+    return this.sides.length === 2 || this.units[side] !== null;
+  }
+
+  /** 원작이 상대 진영 하나를 읽는 자리(1 − side) */
+  enemy(side: number): number {
+    return enemyOf(this.sides.map((_, s) => this.units[s] ?? null), side);
   }
 
   /** 칸에 선 첫 유닛 (vmv2.exe 0x0040ff5c) */

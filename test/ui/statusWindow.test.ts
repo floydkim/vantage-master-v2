@@ -1,12 +1,13 @@
 import { crc32 } from 'node:zlib';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { nextActor } from '../../src/engine/rules/turn.ts';
-import { decodeState, unitOf } from '../../src/engine/state.ts';
+import { decodeState, type GameState, unitOf } from '../../src/engine/state.ts';
+import { startMany } from '../engine/many.ts';
 import { datFileName, openVmDat } from '../../src/formats/vmFiles.ts';
 import { readMapLabel } from '../../src/formats/descriptions.ts';
 import { aiData } from '../../src/ui/battle/data.ts';
 import { loadBattleArt } from '../../src/ui/battle/screen.ts';
-import { formatC, STATUS_H, STATUS_W, StatusWindow, type StatusView } from '../../src/ui/battle/statusWindow.ts';
+import { formatC, STATUS_H, STATUS_W, StatusWindow, type StatusView, statusHeight } from '../../src/ui/battle/statusWindow.ts';
 import { inflateBlock, readGolden } from '../engine/block.ts';
 import { readOriginal } from '../original.ts';
 import { exe, mapOf, read } from './screenCases.ts';
@@ -58,3 +59,49 @@ it('전투 상태 창이 원작과 같다(장면을 차례로 이어 그림)', (
   }
   expect(wrong).toEqual([]);
 }, 60_000);
+
+describe('확장판 1:N 상태 창: 진영 1 칸 아래에 CPU 칸을 하나씩 끼운다', () => {
+  const env = { exe, read, art: loadBattleArt(exe, read, mapOf(0)), data: aiData(exe, read, mapOf(0), dat10), mapLabel: readMapLabel(exe, 0) };
+  const s0 = startMany(0, 3).state;
+  const state: GameState = { ...s0, sideStates: s0.sideStates.map((st, n) => ({ ...st, mp: 10 + 20 * n, upkeep: 3 * n })) };
+  const pair = (s: GameState, k: number): GameState => ({
+    ...s,
+    sides: [s.sides[0], s.sides[k]],
+    sideStates: [s.sideStates[0], s.sideStates[k]],
+    stats: [s.stats[0], s.stats[k]],
+    timeExtensions: [s.timeExtensions[0], s.timeExtensions[k]],
+    units: [s.units[0], { ...s.units[k]!, side: 1 }],
+  });
+  const view = (s: GameState): StatusView => ({ state: s, cursor: null, unit: null, water: 0 });
+  const rows = (img: Uint8Array, from: number, to: number) => Array.from({ length: to - from }, (_, i) => crc32(img.subarray((from + i) * 0x104, (from + i) * 0x104 + STATUS_W)));
+  // 진영 1 칸 띠는 바탕 줄 90~128: CPU k 띠 = [0, k] 2진영 그림의 그 줄
+  const expected = (s: GameState, bands: readonly GameState[]) => {
+    const two = new StatusWindow(env, view(pair(s, 1))).image;
+    return [...rows(two, 0, 129), ...bands.flatMap((b) => rows(new StatusWindow(env, view(b)).image, 90, 129)), ...rows(two, 129, STATUS_H)];
+  };
+
+  it('그림 = 진영 0·1 칸까지 + CPU 2·3 띠 + 나머지, 높이 340 + 39 × 2', () => {
+    expect([statusHeight(2), statusHeight(3), statusHeight(4)]).toEqual([340, 379, 418]);
+    const many = new StatusWindow(env, view(state));
+    expect(many.image.length).toBe(0x104 * statusHeight(4));
+    expect(rows(many.image, 0, statusHeight(4))).toEqual(expected(state, [pair(state, 2), pair(state, 3)]));
+  });
+
+  it('바뀐 값은 그 CPU 띠에 다시 그린다', () => {
+    const many = new StatusWindow(env, view(state));
+    const next: GameState = { ...state, sideStates: state.sideStates.map((st, n) => (n === 3 ? { ...st, mp: 5, upkeep: 0 } : st)) };
+    many.update(view(next));
+    expect(rows(many.image, 0, statusHeight(4))).toEqual(expected(next, [pair(next, 2), pair(next, 3)]));
+  });
+
+  it('마스터가 쓰러진 CPU 칸은 이름을 남기고 MP 0, 회복 0', () => {
+    const out: GameState = {
+      ...state,
+      units: state.units.map((u, i) => (i === 2 ? null : u)),
+      sideStates: state.sideStates.map((st, n) => (n === 2 ? { ...st, unitCount: 0, upkeep: 0, mpMultiplier: 2 } : st)),
+    };
+    const shown = pair({ ...out, sideStates: out.sideStates.map((st, n) => (n === 2 ? { ...st, mp: 0, mpMultiplier: 0 } : st)), units: state.units }, 2);
+    const many = new StatusWindow(env, view(out));
+    expect(rows(many.image, 129, 168)).toEqual(rows(new StatusWindow(env, view(shown)).image, 90, 129));
+  });
+});

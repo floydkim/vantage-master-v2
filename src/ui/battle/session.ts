@@ -8,7 +8,8 @@ import { canStop, movementRange, moverOf } from '../../engine/rules/movement.ts'
 import { inRange } from '../../engine/rules/range.ts';
 import { natialOf, summonCells } from '../../engine/rules/summon.ts';
 import { cellHeights, GRID, partByte, terrainGraph, workGrid } from '../../engine/rules/terrain.ts';
-import { type GameState, MASTERS, unitOf } from '../../engine/state.ts';
+import { type GameState, isMaster, unitOf } from '../../engine/state.ts';
+import { sideUnitLimit } from '../../engine/rules/team.ts';
 import type { EngineData } from '../../engine/turn.ts';
 import { type Descriptions, masterText } from '../../formats/descriptions.ts';
 import { TERRAIN_KINDS } from '../../formats/terrainTable.ts';
@@ -240,7 +241,7 @@ const moveTypeAt = (data: EngineData, state: GameState, unit: number) => {
 /** 차례 유닛의 공격 행동과 마법 목록(유닛 +0x08, +0x0c 목록) */
 export function actionsOf(data: EngineData, state: GameState, unit: number): Acts {
   const u = unitOf(state, unit);
-  if (unit < MASTERS) return { attack: state.sides[u.side].attackAction, spells: state.sides[u.side].spells };
+  if (isMaster(state, unit)) return { attack: state.sides[u.side].attackAction, spells: state.sides[u.side].spells };
   const n = natialOf(data.natials, u.type);
   return { attack: n.attackAction, spells: n.magicAction ? [n.magicAction] : [] };
 }
@@ -262,7 +263,7 @@ export function menuEnabled(data: EngineData, s: Session): boolean[] {
     true,
     stop && usable(data, s.moved, s.actor, attack),
     stop && spells.some((a) => usable(data, s.moved, s.actor, a)),
-    stop && s.actor < MASTERS && s.moved.sideStates[side].unitCount <= 24,
+    stop && isMaster(s.moved, s.actor) && s.moved.sideStates[side].unitCount < sideUnitLimit(s.moved.sides.length, side),
   ];
 }
 
@@ -274,7 +275,7 @@ export function unitMenuEnabled(data: EngineData, s: Session): boolean[] {
   const area = acts.spells.some((a) => data.actions[a].areaRadius !== 0);
   const u = unitOf(s.base, sel);
   const side = unitOf(s.base, s.actor).side;
-  const destruction = u.side === side && s.base.sideStates[side].controller === 0 && sel >= MASTERS && s.actor < MASTERS;
+  const destruction = u.side === side && s.base.sideStates[side].controller === 0 && !isMaster(s.base, sel) && isMaster(s.base, s.actor);
   return [true, true, magic, area, true, true, true, magic, area, destruction];
 }
 
@@ -292,7 +293,7 @@ export function chooseMenu(data: EngineData, s: Session, item: number, number = 
     case 2:
     case 3: {
       // 0x405cfe·0x405d18(효과음 1). 마법은 마스터면 하위 메뉴에서 고른 번호, 네이티얼은 자기 마법(0x41a528)
-      const action = item === 2 ? attack : s.actor < MASTERS ? number : spells[0];
+      const action = item === 2 ? attack : isMaster(s.moved, s.actor) ? number : spells[0];
       if (item === 3 && !spells.includes(action)) throw new RangeError(`유닛의 마법 목록에 없는 행동입니다: ${action}`);
       const act = data.actions[action];
       if (mp < act.mpCost) return { session: s, alert: 'mp', sounds: [1] };
@@ -392,7 +393,7 @@ export function statusOf(data: EngineData, s: Session): number | null {
 // vmv2.exe 0x00424ed3: 마스터 0x4622d0[번호](시나리오의 진영 1은 MAS 글), 네이티얼 0x46226c[종류]
 function unitText(texts: Descriptions, state: GameState, unit: number): string {
   const u = unitOf(state, unit);
-  return unit < MASTERS ? masterText(texts, u.side, u.type) : texts.natials[u.type];
+  return isMaster(state, unit) ? masterText(texts, u.side, u.type) : texts.natials[u.type];
 }
 
 /** 단계 1의 상태 줄(vmv2.exe 0x00403bde): 커서 칸이 없으면 빈 줄, 유닛이 있으면 종류 설명(0x424ed3: 마스터는 마스터 번호, 네이티얼은 종류),

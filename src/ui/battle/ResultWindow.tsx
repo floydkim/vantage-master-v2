@@ -3,7 +3,7 @@ import type { GameState } from '../../engine/state.ts';
 import type { Metrics } from '../frame/frame.ts';
 import type { Rect, Size } from '../frame/layout.ts';
 import { MdiChild } from '../frame/MdiChild.tsx';
-import { drawResultPage, LAST_PAGE, RESULT_H, RESULT_W, type ResultArt, type ResultLevelUp, resultHit } from './resultWindow.ts';
+import { drawResultPage, RESULT_H, RESULT_W, type ResultArt, type ResultLevelUp, resultHit, resultPages } from './resultWindow.ts';
 import { toRgba } from './screen.ts';
 import type { Sound } from './sound.ts';
 
@@ -83,7 +83,7 @@ export function ResultWindow({
           if (hit < 0) return;
           sound.call(['ui', 1]);
           const next = page + (hit === 0 ? -1 : 1);
-          if (next > (levelUp ? 5 : LAST_PAGE)) return onEnd();
+          if (next >= resultPages(state.sides.length, levelUp !== null).length) return onEnd();
           setPage(next);
           setHover(resultHit(e.nativeEvent.offsetX, e.nativeEvent.offsetY, next));
         }}

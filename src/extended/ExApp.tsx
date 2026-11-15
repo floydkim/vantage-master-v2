@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import type { ThinkingPattern } from '../ai/think.ts';
 import { freeModeSides } from '../engine/battleStart.ts';
 import { loadMap } from '../formats/mapData.ts';
-import { readFreeModeNames, readMasterTable } from '../formats/masterTable.ts';
+import { readFreeModeNames, readMasterNames, readMasterTable } from '../formats/masterTable.ts';
 import { type MenuItem, readMenu } from '../formats/menus.ts';
 import { cp949, htmlText } from '../i18n/hangul.ts';
 import { BattleWindow } from '../ui/battle/BattleWindow.tsx';
@@ -25,7 +25,7 @@ import type { Bgm } from '../ui/sound/bgm.ts';
 import { readWorldPoints } from '../ui/world/worldArt.ts';
 import { type WorldMaps, WorldScene, type WorldSettings } from '../ui/world/WorldScene.tsx';
 import { type CustomMap, encodeMap } from './customMap.ts';
-import { CUSTOM_LABEL, linkShelf, lobbySetup, type ShelfMap, shelfMaps } from './lobby.ts';
+import { CUSTOM_LABEL, linkShelf, lobbySetup, type ShelfMap, shelfMaps, withCpuCount } from './lobby.ts';
 import { listMaps, saveMap } from './mapStore.ts';
 import { mapPicture, mapPreview } from './picture.ts';
 
@@ -34,6 +34,8 @@ export const EX_TITLE = 'Vantage Master V2 EX';
 const READY = new Set([0x9c80, 0x9c82, 0x9c7e, 0x9c7c, 0x9c43, 0x9c44, 0x9c45, 0x9c5b, 0x9c5c, 0x9c7d, 0x9c7f]);
 /** 맵 메뉴(우리 것): 월드 창에 보일 맵 묶음 */
 const C = { ORIGINAL: 1, MINE: 2, LINK: 3, SAVE_LINK: 4 } as const;
+/** 대전 메뉴(설계 2026-11-15 §4.1): CPU 수 1~3의 명령 번호 */
+const VS = [11, 12, 13] as const;
 type Shelf = 'original' | 'mine' | 'link';
 const PANES: Panes = { status: true, help: true, view: true, zoom: 1, arranged: 0, close: 0, exitTo: 'world', giveUp: 0 };
 const WORLD_TRACK = 1; // 월드 장면 곡(0x4516f4)
@@ -91,7 +93,8 @@ export function ExApp({
   const points = useMemo(() => readWorldPoints(exe), [exe]);
   const link = useMemo(() => linkShelf(initialMap, (i) => loadMap(exe, read, i), points), [initialMap, exe, read, points]);
   // Free Battle(0x45102d)처럼: 기본 진영, 진영 0 사람·1 CPU, 시간 제한 ∞. 받은 맵은 처음부터 골라 둔다
-  const [world, setWorld] = useState<WorldSettings>(() => ({ sides: freeModeSides({ masters: readMasterTable(exe), names: readFreeModeNames(exe) }), controllers: [0, 1], timeLimit: 3, selected: initialMap ? link.selected : -1 }));
+  const freeData = useMemo(() => ({ masters: readMasterTable(exe), names: readFreeModeNames(exe), masterNames: readMasterNames(exe) }), [exe]);
+  const [world, setWorld] = useState<WorldSettings>(() => ({ sides: freeModeSides(freeData), controllers: [0, 1], timeLimit: 3, selected: initialMap ? link.selected : -1 }));
   const menu = useMemo<readonly MenuItem[]>(
     () => [
       ...readMenu(exe, 0x66),
@@ -110,6 +113,7 @@ export function ExApp({
             : []),
         ],
       },
+      { id: 0, text: '대전', flags: 0, items: VS.map((id, k) => ({ id, text: `1:${k + 1}`, flags: 0 })) },
     ],
     [exe, initialMap, initialLabel],
   );
@@ -153,6 +157,7 @@ export function ExApp({
     [C.MINE]: { enabled: inWorld, checked: shelf === 'mine' },
     [C.LINK]: { enabled: inWorld, checked: shelf === 'link' },
     [C.SAVE_LINK]: { enabled: inWorld && shelf !== 'mine' && !savedLink, checked: false }, // 내 맵 묶음을 보는 중에는 목록 차례가 바뀌지 않게
+    ...Object.fromEntries(VS.map((id, k) => [id, { enabled: inWorld, checked: world.sides.length === k + 2 }])),
   });
 
   const blocked = modal || notice !== null; // 모달 대화 상자(Customize·Sound, 알림)가 프레임을 끈다
@@ -178,6 +183,7 @@ export function ExApp({
     else if (id === C.ORIGINAL) show('original');
     else if (id === C.MINE) show('mine');
     else if (id === C.LINK) show('link');
+    else if ((VS as readonly number[]).includes(id)) setWorld((w) => withCpuCount(w, (VS.indexOf(id as (typeof VS)[number]) + 1) as 1 | 2 | 3, freeData));
     else if (id === C.SAVE_LINK && initialMap) {
       if (!saveMap(initialMap)) return setNotice('브라우저 저장소에 저장하지 못했습니다.');
       setMine(listMaps());

@@ -21,6 +21,7 @@ import {
 import { evaluate, stepN } from './search.ts';
 import { hpValue, inAreaOf, isStone, nearRivals, oaOf, statusMinutes, stoppableFor, summonMp } from './value.ts';
 import type { SimUnit } from './world.ts';
+import { team } from '../engine/rules/team.ts';
 
 const SELF = 5;
 const WATER = 4;
@@ -82,6 +83,7 @@ function capture(m: Mind, x: number, y: number, side: number): void {
   if (!isStone(w, x, y)) return;
   const stone = w.stones.find((s) => s.x === x && s.y === y);
   if (!stone) throw new Error(`(${x}, ${y})에 마정석이 없습니다(원작은 목록 밖을 읽음)`);
+  if (stone.owner !== 0 && stone.owner - 1 !== side && team(stone.owner - 1) === team(side)) return; // 확장판 1:N: 아군 편 마정석은 점령하지 않는다
   if (stone.owner !== 0) w.sideStates[stone.owner - 1].mpMultiplier--;
   w.sideStates[side].mpMultiplier++;
   w.setStoneOwner(stone, side + 1);
@@ -95,7 +97,7 @@ const faceTarget = (u: SimUnit, tx: number, ty: number): void => {
 function summon(m: Mind, u: SimUnit, type: number, x: number, y: number): void {
   const w = m.world;
   const v = w.allocate(w.newNatial(type, u.side));
-  v.summonOrder = (w.sideStates[0].unitCount + w.sideStates[1].unitCount) & 0xff;
+  v.summonOrder = w.sideStates.reduce((n, s) => n + s.unitCount, 0) & 0xff;
   w.refreshStats(v);
   v.x = x;
   v.y = y;
@@ -209,7 +211,8 @@ export function passTime(m: Mind, minutes: number): boolean {
     }
   }
   for (let h = idiv(w.time + minutes, 0x3c) - idiv(w.time, 0x3c); h > 0; h--) {
-    for (let side = 0; side < 2; side++) {
+    for (let side = 0; side < w.sides.length; side++) {
+      if (!w.alive(side)) continue; // 확장판 1:N에서 빠진 진영
       const st = w.sideStates[side];
       st.mp += w.income(side);
       if (st.mp < 0) {
@@ -330,7 +333,7 @@ export function lookAhead(m: Mind, actor: SimUnit, rec: Int32Array, at: number):
     const index = m.world.units.indexOf(v);
     const best = evaluate(m, index, true);
     let s = m.arena[best + TOTAL];
-    if (actor.side !== v.side) s = -s | 0;
+    if (team(actor.side) !== team(v.side)) s = -s | 0;
     if (s > 60000) s = sar(s - 60000, 2) + 60000;
     gain = (gain + sar(Math.imul(s, f), 8)) | 0;
     faceRivals(m, v, m.arena, best);

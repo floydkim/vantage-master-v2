@@ -106,6 +106,6 @@ export function tickTimer(t: TimeTables, timeLimit: number, timer: Timer, extens
  */
 export function shownSide(controllers: readonly number[], prev: number | null, actorSide?: number): number | null {
   if (actorSide !== undefined) return controllers[actorSide] === 0 ? actorSide : prev;
-  const humans = [0, 1].filter((s) => controllers[s] === 0);
+  const humans = controllers.flatMap((c, s) => (c === 0 ? [s] : []));
   return humans.length === 1 ? humans[0] : null;
 }

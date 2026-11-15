@@ -2,7 +2,7 @@
 // 이어서 정렬 키(+7) 오름차순(같으면 풀 순서)으로 몸(0x43daab). 칸에 걸친 칩은 0x43de8b가 이웃 화면 칩에도 넣는다.
 import { GRID, partByte } from '../../engine/rules/terrain.ts';
 import type { Cell } from '../../engine/command.ts';
-import { MASTERS, type UnitRecord } from '../../engine/state.ts';
+import type { UnitRecord } from '../../engine/state.ts';
 import type { ExeImage } from '../../formats/exeImage.ts';
 import type { GameMap } from '../../formats/mapData.ts';
 import { addLayer, CHIPS_X, CHIPS_Y, type Lists } from './field.ts';
@@ -144,8 +144,8 @@ export const unitLook = (status: number): Pick<Sprite, 'kind' | 'tint' | 'overla
   return { kind, tint, overlay };
 };
 
-/** 유닛 그림 번호(유닛 +7): 마스터는 마스터 번호, 네이티얼은 종류 + 0x1a (0x40f696·0x40fc66) */
-export const unitGraphic = (u: UnitRecord, slot: number) => (slot < MASTERS ? u.type : u.type + 0x1a);
+/** 유닛 그림 번호(유닛 +7): 마스터(칸 0~진영 수 − 1)는 마스터 번호, 네이티얼은 종류 + 0x1a (0x40f696·0x40fc66) */
+export const unitGraphic = (u: UnitRecord, slot: number, masters: number) => (slot < masters ? u.type : u.type + 0x1a);
 
 /** 칸 (x, y)에 선 표시 객체의 위치(vmv2.exe 0x00417542): 칩 좌표와 그릴 높이 = 칸 높이(부품 +0x61) */
 export function placeSprite(map: GameMap, grid: Uint16Array, x: number, y: number): Pick<Sprite, 'x' | 'y' | 'chipX' | 'chipY' | 'level' | 'height'> {

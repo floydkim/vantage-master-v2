@@ -4,6 +4,7 @@
 import { type GameMap, GRID_SIZE, PART_SIZE } from '../../formats/mapData.ts';
 import { BLOCKED, DIRECTIONS, FLY, TERRAIN_KINDS, type TerrainTables } from '../../formats/terrainTable.ts';
 import type { GameState } from '../state.ts';
+import { team } from './team.ts';
 
 export const GRID = GRID_SIZE;
 export const CELLS = GRID * GRID;
@@ -25,7 +26,7 @@ export function workGrid(map: GameMap, state: Pick<GameState, 'waterLevel' | 'st
     if (state.waterLevel === -1 && partByte(map, id, 0x63) & 8) id -= 4;
     grid[i] = id;
   }
-  for (const s of state.stones) grid[s.y * GRID + s.x] += s.owner * STONE_PART_STEP;
+  for (const s of state.stones) grid[s.y * GRID + s.x] += s.owner === 0 ? 0 : (team(s.owner - 1) + 1) * STONE_PART_STEP; // 그림은 편 색(진영 둘이면 소유 그대로)
   return grid;
 }
 
