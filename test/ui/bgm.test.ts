@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { battleTrack, Bgm, type BgmDevice, readBgmTable } from '../../src/ui/sound/bgm.ts';
+import { clock, excludedSongs, playlist, remembered, shuffled, step } from '../../src/ui/sound/BgmPlayer.tsx';
 import { readGolden } from '../engine/block.ts';
 import { exe, mapOf } from './screenCases.ts';
 
@@ -181,6 +182,29 @@ describe('CD 장치(0x443973: MCI cdaudio로 그 트랙 한 곡)', () => {
     }
   });
 
+  it('일시정지(BGM 재생기): 그 자리에서 이어지고, 곡을 여는 동안 누르면 열린 뒤에도 소리를 내지 않는다', async () => {
+    const { RecordingDevice } = await import('../../src/ui/sound/recordingPlayer.ts');
+    const a = fakeAudio();
+    const d = new RecordingDevice(table, 'CDDA', () => a);
+    d.play(8);
+    d.pause(); // 아직 여는 중
+    await settle();
+    expect(a.log.filter((l) => l.startsWith('play'))).toEqual([]);
+    d.resume();
+    a.currentTime = 30;
+    d.pause();
+    d.resume();
+    expect(a.log).toEqual(['play /CDDA/TRACK15.mp3 @0', 'pause', 'play /CDDA/TRACK15.mp3 @30']);
+    d.pause();
+    d.play(10); // 다음 곡은 일시정지를 푼다
+    await settle();
+    expect(a.log.at(-1)).toBe('play /CDDA/TRACK03.mp3 @0');
+    d.play(8, 42); // 음원을 바꿔 이어 듣기: 여는 동안에도 자리는 42초
+    expect(d.position).toBe(42);
+    await settle();
+    expect(a.log.at(-1)).toBe('play /CDDA/TRACK15.mp3 @42');
+  });
+
   it('SC-88 녹음도 같은 트랙 번호의 파일(/SC88/TRACKnn.mp3)', async () => {
     const { RecordingDevice } = await import('../../src/ui/sound/recordingPlayer.ts');
     const a = fakeAudio();
@@ -234,6 +258,59 @@ describe('MIDI 장치(0x443b26: MCI sequencer)', () => {
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
+    }
+  });
+});
+
+it('BGM 재생기 목록: 곡 19개가 CD 차례로 한 번씩, 장면 이름은 게임이 트는 곡과 같다', () => {
+  const songs = playlist(table);
+  expect(songs.map((s) => table[s.track].cd)).toEqual(Array.from({ length: 19 }, (_, i) => i + 2));
+  const scene = (track: number) => songs.find((s) => s.track === track)!.scene;
+  expect([0, 1, 2, 3, 6, 8].map(scene)).toEqual(['오프닝', '월드 맵', '승리', '패배', '마스터 만들기', '타이틀']);
+});
+
+it('BGM 재생기 길이: 분:초(초는 두 자리, 내림), 모르면 빈칸', () => {
+  expect([0, 59.9, 60, 174.65, 1220.1, null, undefined].map(clock)).toEqual(['0:00', '0:59', '1:00', '2:54', '20:20', '', '']);
+});
+
+it('BGM 재생기 기억: 저장한 번호, 없거나 망가졌거나 고를 수 없으면 기본값', () => {
+  expect(remembered('3', [0, 1, 3], 1)).toBe(3);
+  expect(remembered('0', [0, 1, 3], 1)).toBe(0);
+  for (const bad of [null, '', 'x', '2', '-1']) expect(remembered(bad, [0, 1, 3], 1)).toBe(1);
+  expect(remembered('0', [1], 1)).toBe(1); // CD 음악을 뺀 뒤
+});
+
+describe('BGM 재생기 차례', () => {
+  const songs = playlist(table);
+  const order = [...songs.keys()];
+  const hidden = (i: number) => songs[i].ending;
+
+  it('엔딩 곡은 게임의 4·5번 곡 둘이고, 숨기면 이전·다음에서 건너뛰며 끝을 넘으면 wrapped', () => {
+    expect(songs.filter((s) => s.ending).map((s) => s.track)).toEqual([4, 5]);
+    expect(step(order, 3, 1, hidden)).toEqual({ song: 4, wrapped: false });
+    expect(step(order, 16, 1, hidden)).toEqual({ song: 0, wrapped: true });
+    expect(step(order, 0, -1, hidden)).toEqual({ song: 16, wrapped: true });
+    expect(step(order, 16, 1, () => false)).toEqual({ song: 17, wrapped: false });
+    expect(step(order, 18, 1, () => false)).toEqual({ song: 0, wrapped: true });
+    expect(step(order, 17, 1, hidden)).toEqual({ song: 0, wrapped: true }); // 트는 중에 숨겨도 이어 갈 자리가 있다
+  });
+
+  it('셔플: 고른 곡부터 모든 곡을 한 번씩', () => {
+    const mixed = shuffled(19, 7);
+    expect(mixed[0]).toBe(7);
+    expect([...mixed].sort((a, b) => a - b)).toEqual(order);
+    expect(shuffled(4, 1, () => 0)).toEqual([1, 2, 3, 0]);
+    const heard = [7];
+    for (let s = step(mixed, 7, 1, hidden); !s.wrapped; s = step(mixed, s.song, 1, hidden)) heard.push(s.song);
+    expect([...heard].sort((a, b) => a - b)).toEqual(order.filter((i) => !hidden(i)));
+  });
+
+  it('재생 목록: 뺀 곡 비트, 없거나 망가졌으면 전곡. 한 곡만 남으면 이전·다음이 그 곡', () => {
+    expect(excludedSongs('5', 19)).toBe(5);
+    for (const bad of [null, '', 'x', '-1', '1.5', String(2 ** 19)]) expect(excludedSongs(bad, 19)).toBe(0);
+    for (const at of [0, 3, 18]) {
+      expect(step(order, at, 1, (i) => i !== at)).toEqual({ song: at, wrapped: true });
+      expect(step(order, at, -1, (i) => i !== at)).toEqual({ song: at, wrapped: true });
     }
   });
 });

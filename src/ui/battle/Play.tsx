@@ -15,6 +15,7 @@ import { readWindows, type WindowPlaces } from './continueData.ts';
 import { freeBattlePanes } from './windowState.ts';
 import { bgmDevices, fallbackDevice, OPT, readOptions, savedDevice, writeOptions } from '../frame/options.ts';
 import { Bgm, readBgmTable } from '../sound/bgm.ts';
+import { BgmPlayer, PLAYER_TITLE } from '../sound/BgmPlayer.tsx';
 import { RecordingDevice } from '../sound/recordingPlayer.ts';
 import { MidiDevice } from '../sound/midiPlayer.ts';
 import { type OptionDialog, OptionDialogs } from '../frame/OptionDialogs.tsx';
@@ -41,13 +42,15 @@ import { badgedIcon } from '../../extended/icons.ts';
 import { type CustomMap, readMapLink } from '../../extended/customMap.ts';
 import { loadMap } from '../../formats/mapData.ts';
 
-/** 바탕화면 아이콘으로 여는 앱(설계 2026-11-11 §3): 원작, 확장판, 맵 에디터 */
-type App = 'original' | 'ex' | 'editor';
+/** 바탕화면 아이콘으로 여는 앱(설계 2026-11-11 §3): 원작, 확장판, 맵 에디터, BGM 재생기 */
+type App = 'original' | 'ex' | 'editor' | 'player';
 interface Badges {
   readonly ex: string;
   readonly editor: string;
   readonly exSmall: string;
   readonly editorSmall: string;
+  readonly player: string;
+  readonly playerSmall: string;
 }
 
 // 원작은 시작 때 한 번 시드를 두고(0x452ecf) 판을 넘어 난수 상태를 이어 간다
@@ -116,7 +119,7 @@ export function Play() {
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [wizard, setWizard] = useState(false);
   const [app, setApp] = useState<App | null>(null); // 바탕화면 아이콘으로 연 앱. 열기 전(사용자가 눌러야 브라우저가 소리를 낸다)은 null
-  const [badges, setBadges] = useState<Badges | null>(null); // 확장판·에디터 아이콘(원작 아이콘 + 표식)
+  const [badges, setBadges] = useState<Badges | null>(null); // 확장판·에디터·BGM 재생기 아이콘(원작 아이콘 + 표식)
   const [exStart, setExStart] = useState<{ readonly map: CustomMap | null; readonly error: string | null; readonly label: string }>({ map: null, error: null, label: '받은 맵' }); // 확장판을 열 때 골라 둘 맵(링크·시험 플레이)
   const [devices, setDevices] = useState(() => bgmDevices(null)); // 쓸 수 있는 BGM 장치(Sound 대화 상자 라디오 차례)
   // 확장판 열기. 영문판(원문)은 2바이트 글리프가 장 사이 장면의 일본어(Shift-JIS)용이라 확장판의 우리 한국어(CP949, 내 맵 이름·도움말·이름표)가 빈칸이다.
@@ -155,13 +158,13 @@ export function Play() {
     for (const d of [midi, cd, sc88]) d.onFailed = (track) => bgm.failed(track);
     if ((opts.options & OPT.bgm) !== 0 && (opts.device === 1 || opts.device === 2)) midi.prefetch(); // 사운드폰트(32MB)를 첫 곡 전에 받기 시작
     if (import.meta.env.DEV) (window as unknown as { __vmv2Bgm?: Bgm }).__vmv2Bgm = bgm; // 브라우저 확인용
-    return { icon: iconUrl(original.exe), launchIcon: iconUrl(original.exe, 32), menu: readMenu(original.exe, 0x66), sound: new Sound(original.exe, webPlayer(original.dat13)), bgm };
+    return { icon: iconUrl(original.exe), launchIcon: iconUrl(original.exe, 32), menu: readMenu(original.exe, 0x66), sound: new Sound(original.exe, webPlayer(original.dat13)), bgm, devices: { 0: cd, 1: midi, 3: sc88 } };
   }, [original]);
   useEffect(() => {
     if (!chrome) return;
     let alive = true;
-    void Promise.all([badgedIcon(chrome.launchIcon, 'ex'), badgedIcon(chrome.launchIcon, 'editor'), badgedIcon(chrome.icon, 'ex'), badgedIcon(chrome.icon, 'editor')]).then(
-      ([ex, editor, exSmall, editorSmall]) => alive && setBadges({ ex, editor, exSmall, editorSmall }),
+    void Promise.all([badgedIcon(chrome.launchIcon, 'ex'), badgedIcon(chrome.launchIcon, 'editor'), badgedIcon(chrome.icon, 'ex'), badgedIcon(chrome.icon, 'editor'), badgedIcon(chrome.launchIcon, 'bgm'), badgedIcon(chrome.icon, 'bgm')]).then(
+      ([ex, editor, exSmall, editorSmall, player, playerSmall]) => alive && setBadges({ ex, editor, exSmall, editorSmall, player, playerSmall }),
       () => undefined, // 그리지 못하면 원작 아이콘만
     );
     return () => {
@@ -266,6 +269,8 @@ export function Play() {
             }}
             onClose={() => location.reload()}
           />
+        ) : app === 'player' && badges ? (
+          <BgmPlayer table={chrome.bgm.table} devices={chrome.devices} usable={devices} initialDevice={opts.device} icon={badges.playerSmall} onClose={() => location.reload()} />
         ) : app === 'original' ? (
         <FrameWindow title={frameTitle(original.exe, ctx)} icon={chrome.icon} menu={chrome.menu} flags={flags} onCommand={command} onClose={closeGame} screen={screen} metrics={WIN98}>
           {(client) =>
@@ -433,6 +438,7 @@ export function Play() {
               <>
                 <LaunchIcon icon={badges.ex} label="Vantage Master V2 EX" screen={screen} active={!wizard} onOpen={openEx} storageKey="vmv2.iconPos.ex" home={{ x: 8, y: 8 + ICON_STEP }} initiallySelected={false} autoFocus={false} />
                 <LaunchIcon icon={badges.editor} label="VM2 맵 에디터" screen={screen} active={!wizard} onOpen={() => setApp('editor')} storageKey="vmv2.iconPos.editor" home={{ x: 8, y: 8 + 2 * ICON_STEP }} initiallySelected={false} autoFocus={false} />
+                <LaunchIcon icon={badges.player} label={PLAYER_TITLE} screen={screen} active={!wizard} onOpen={() => setApp('player')} storageKey="vmv2.iconPos.player" home={{ x: 8, y: 8 + 3 * ICON_STEP }} initiallySelected={false} autoFocus={false} />
               </>
             )}
           </>

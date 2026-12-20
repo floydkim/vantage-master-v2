@@ -82,45 +82,6 @@
 .ed-zoom .ed-tool {
   width: 60px;
 }
-/* 트랙바: 들어간 홈 위 튀어나온 손잡이 */
-.ed input[type='range'] {
-  -webkit-appearance: none;
-  appearance: none;
-  display: block;
-  width: 100%;
-  height: 22px;
-  margin: 2px 0 0;
-  background: transparent;
-}
-.ed input[type='range']::-webkit-slider-runnable-track {
-  height: 4px;
-  background: #c0c0c0;
-  box-shadow: inset 1px 1px #808080, inset -1px -1px #fff, inset 2px 2px #000, inset -2px -2px #dfdfdf;
-}
-.ed input[type='range']::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 11px;
-  height: 21px;
-  margin-top: -9px;
-  background: #c0c0c0;
-  box-shadow: inset -1px -1px #000, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
-}
-.ed input[type='range']::-moz-range-track {
-  height: 4px;
-  background: #c0c0c0;
-  box-shadow: inset 1px 1px #808080, inset -1px -1px #fff, inset 2px 2px #000, inset -2px -2px #dfdfdf;
-}
-.ed input[type='range']::-moz-range-thumb {
-  width: 11px;
-  height: 21px;
-  border: none;
-  border-radius: 0;
-  background: #c0c0c0;
-  box-shadow: inset -1px -1px #000, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
-}
-.ed input[type='range']:focus {
-  outline: 1px dotted #000;
-}
 
 .ed-heights {
   display: flex;

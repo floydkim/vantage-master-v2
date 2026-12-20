@@ -32,6 +32,12 @@ export class RecordingDevice implements BgmDevice {
   private track = -1;
   /** 틀고 있음: 멈춘 뒤 온 끝·오류 알림은 버린다 */
   private playing = false;
+  /** 일시정지(BGM 재생기). 곡을 여는 동안 눌러도 연 뒤 멈춰 둔다 */
+  private held = false;
+  /** 오디오 요소에 올린 곡의 요청 번호 */
+  private opened = 0;
+  /** 요청한 곡을 시작할 자리(초) */
+  private from = 0;
 
   constructor(table: readonly BgmTrack[], dir: 'CDDA' | 'SC88', create: () => AudioLike = () => new Audio()) {
     this.table = table;
@@ -54,36 +60,80 @@ export class RecordingDevice implements BgmDevice {
     notify();
   }
 
-  /** 0x443973·0x443b26: 그 곡의 트랙을 처음부터. 여는 것은 비동기라 바로 true를 돌려주고 실패는 onFailed로 */
-  play(track: number): boolean {
+  private url(track: number): Promise<string | null> {
+    return originalUrl(`${this.dir}/TRACK${String(this.table[track].cd).padStart(2, '0')}.mp3`);
+  }
+
+  /** 0x443973·0x443b26: 그 곡의 트랙을 처음부터(BGM 재생기는 from초부터). 여는 것은 비동기라 바로 true를 돌려주고 실패는 onFailed로 */
+  play(track: number, from = 0): boolean {
     const a = this.element();
     const id = ++this.request;
     this.track = track;
     this.playing = true;
-    void originalUrl(`${this.dir}/TRACK${String(this.table[track].cd).padStart(2, '0')}.mp3`).then((url) => {
+    this.held = false;
+    this.from = from;
+    void this.url(track).then((url) => {
       if (id !== this.request) return; // 그사이 다른 곡·멈춤
       if (!url) {
         a.pause(); // 넣지 않은 트랙: 파일이 없는 것과 같다(앞 곡을 멈춘다)
         return this.finish(() => this.onFailed?.(track));
       }
       a.src = url;
-      a.currentTime = 0;
-      a.play().catch((e: unknown) => (e as { name?: string } | null)?.name === 'NotAllowedError' && this.wake(id));
+      a.currentTime = from;
+      this.opened = id;
+      if (!this.held) this.sound(a, id);
     });
     return true;
+  }
+
+  private sound(a: AudioLike, id: number): void {
+    a.play().catch((e: unknown) => (e as { name?: string } | null)?.name === 'NotAllowedError' && this.wake(id));
   }
 
   // 자동 재생 제한: 첫 사용자 동작에 다시 튼다(그사이 다른 곡·멈춤이 왔으면 그만)
   private wake(id: number): void {
     const go = () => {
       for (const type of WAKE_EVENTS) window.removeEventListener(type, go, { capture: true });
-      if (id === this.request) void this.audio?.play().catch(() => {});
+      if (id === this.request && !this.held) void this.audio?.play().catch(() => {});
     };
     for (const type of WAKE_EVENTS) window.addEventListener(type, go, { capture: true });
   }
 
   replay(): boolean {
     return this.track >= 0 && this.play(this.track);
+  }
+
+  /** 곡 길이(초), 파일이 없거나 읽지 못하면 null(BGM 재생기) */
+  async length(track: number): Promise<number | null> {
+    const url = await this.url(track);
+    if (!url) return null;
+    return new Promise((done) => {
+      const a = new Audio();
+      a.preload = 'metadata';
+      a.onloadedmetadata = () => done(Number.isFinite(a.duration) ? a.duration : null);
+      a.onerror = () => done(null);
+      a.src = url;
+    });
+  }
+
+  /** 지금 위치(초). 곡을 여는 동안은 시작할 자리(BGM 재생기) */
+  get position(): number {
+    return this.audio && this.opened === this.request ? this.audio.currentTime : this.from;
+  }
+
+  seek(seconds: number): void {
+    if (this.audio) this.audio.currentTime = seconds;
+  }
+
+  pause(): void {
+    this.held = true;
+    if (this.opened === this.request) this.audio?.pause();
+  }
+
+  /** 일시정지한 자리부터 */
+  resume(): void {
+    this.held = false;
+    if (this.audio && this.opened === this.request) this.sound(this.audio, this.request);
   }
 
   /** 0x443a62: 멈춤 */

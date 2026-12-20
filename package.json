@@ -21,6 +21,7 @@
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "spessasynth_core": "4.3.22",
     "spessasynth_lib": "4.3.14"
   },
   "devDependencies": {

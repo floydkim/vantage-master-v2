@@ -1,5 +1,6 @@
 // BGM MIDI 장치(원작 MCI sequencer 0x443b26·0x443beb·0x443c5a): spessasynth_lib(WorkletSynthesizer + Sequencer)로 곡을 한 번 틀고 끝을 알린다.
 // 반복은 Bgm(0x443847)이 끝 알림에 replay로. 사운드폰트·MIDI 파일이 없으면 소리 없이 failed를 알린다(원작 MCI 열기 실패처럼, 오류 상자 없음)
+import { BasicMIDI } from 'spessasynth_core';
 import { Sequencer, WorkletSynthesizer } from 'spessasynth_lib';
 import processorUrl from 'spessasynth_lib/dist/spessasynth_processor.min.js?url';
 import { originalBytes } from '../../originals/source.ts';
@@ -32,6 +33,10 @@ export class MidiDevice implements BgmDevice {
   private request = 0;
   /** 시퀀서에 올라 틀고 있는 곡의 요청 번호 */
   private live = 0;
+  /** 일시정지(BGM 재생기). 곡을 여는 동안 눌러도 연 뒤 멈춰 둔다 */
+  private held = false;
+  /** 요청한 곡을 시작할 자리(초) */
+  private from = 0;
 
   constructor(table: readonly BgmTrack[]) {
     this.table = table;
@@ -74,17 +79,20 @@ export class MidiDevice implements BgmDevice {
     void this.start();
   }
 
-  /** 0x443b26: 곡을 열고 처음부터. 열기는 비동기라 바로 true를 돌려주고 실패는 onFailed로 */
-  play(track: number): boolean {
+  /** 0x443b26: 곡을 열고 처음부터(BGM 재생기는 from초부터). 열기는 비동기라 바로 true를 돌려주고 실패는 onFailed로 */
+  play(track: number, from = 0): boolean {
     const id = ++this.request;
+    this.held = false;
+    this.from = from;
     void (async () => {
       const [engine, midi] = await Promise.all([this.start(), originalBytes(MIDI + this.table[track].files[0]).then((b) => b.slice().buffer, () => null)]);
       if (id !== this.request) return;
       if (!engine || !midi) return this.onFailed?.(track);
       engine.seq.loadNewSongList([{ binary: midi, fileName: this.table[track].files[0] }]);
-      engine.seq.currentTime = 0;
+      engine.seq.currentTime = from;
       this.live = id;
       engine.seq.play();
+      if (this.held) engine.seq.pause();
     })();
     return true;
   }
@@ -100,6 +108,31 @@ export class MidiDevice implements BgmDevice {
     this.loaded.seq.currentTime = 0;
     this.loaded.seq.play();
     return true;
+  }
+
+  /** 곡 길이(초), 파일이 없거나 읽지 못하면 null(BGM 재생기) */
+  length(track: number): Promise<number | null> {
+    return originalBytes(MIDI + this.table[track].files[0]).then((b) => BasicMIDI.fromArrayBuffer(b.slice().buffer).duration, () => null).catch(() => null);
+  }
+
+  /** 지금 위치(초). 곡을 여는 동안은 시작할 자리(BGM 재생기) */
+  get position(): number {
+    return this.loaded && this.live === this.request ? this.loaded.seq.currentTime : this.from;
+  }
+
+  seek(seconds: number): void {
+    if (this.loaded && this.live === this.request) this.loaded.seq.currentTime = seconds;
+  }
+
+  pause(): void {
+    this.held = true;
+    if (this.loaded && this.live === this.request) this.loaded.seq.pause();
+  }
+
+  /** 일시정지한 자리부터 */
+  resume(): void {
+    this.held = false;
+    if (this.loaded && this.live === this.request) this.loaded.seq.play();
   }
 
   /** 0x443c5a: 멈추고 닫기 */
