@@ -12,9 +12,9 @@ export interface Player {
   stop(): void;
 }
 
-const IDS = 0x47446c; // 번호 → 리소스
+export const IDS = 0x47446c; // 번호 → 리소스
 const PRIORITY = 0x4744a4; // 번호 → 우선순위
-const NUMBERS = 14;
+export const NUMBERS = 14;
 const NONE = -1;
 const entryOf = (resource: number) => (resource === NONE ? NONE : resource & 0xffff);
 

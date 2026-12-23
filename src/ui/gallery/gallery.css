@@ -1,0 +1,112 @@
+/* 갤러리: 바탕화면 위의 작은 Win98 창. 틀·단추·목록은 win98.css 것 */
+.w98-mdi.gal-desk {
+  position: absolute;
+  inset: 0;
+  background: none;
+}
+.gal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  padding: 8px;
+}
+.gal-tabs,
+.gal-row,
+.gal-shows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.gal .w98-push {
+  min-width: 75px;
+  height: 23px;
+  padding: 0 8px;
+  font: inherit;
+}
+.gal-tabs .w98-push.on {
+  box-shadow: inset 1px 1px #000, inset -1px -1px #fff, inset 2px 2px #808080;
+  background: #dfdfdf;
+}
+.gal-units {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+.gal-units .gal-list {
+  flex: none;
+  width: 160px;
+}
+.gal-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 416px;
+}
+.gal-stage canvas {
+  display: block;
+  width: 416px;
+  height: 256px;
+  image-rendering: pixelated;
+  box-shadow: inset 1px 1px #808080, inset -1px -1px #fff;
+}
+.gal-now {
+  padding: 2px 6px;
+  background: #000;
+  color: #00ff00;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 16px;
+}
+.gal-sounds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+}
+.gal-sounds .gal-list {
+  flex: 1;
+}
+.gal-list {
+  min-height: 0;
+}
+.gal-head {
+  padding: 0 2px;
+  color: #808080;
+  line-height: 16px;
+}
+.gal-list button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  height: 16px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  text-align: left;
+  white-space: nowrap;
+  touch-action: manipulation; /* 두 번 두드리기가 확대 대신 더블클릭으로 */
+}
+.gal-list .number {
+  flex: none;
+  width: 24px;
+}
+.gal-list .uses {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gal-list .selected {
+  background: #000080;
+  color: #fff;
+}
+.gal-list button:focus-visible {
+  outline: 1px dotted currentColor;
+  outline-offset: -1px;
+}

@@ -16,6 +16,8 @@ import { freeBattlePanes } from './windowState.ts';
 import { bgmDevices, fallbackDevice, OPT, readOptions, savedDevice, writeOptions } from '../frame/options.ts';
 import { Bgm, readBgmTable } from '../sound/bgm.ts';
 import { BgmPlayer, PLAYER_TITLE } from '../sound/BgmPlayer.tsx';
+import { Gallery } from '../gallery/Gallery.tsx';
+import { GALLERY_TITLE } from '../gallery/gallery.ts';
 import { RecordingDevice } from '../sound/recordingPlayer.ts';
 import { MidiDevice } from '../sound/midiPlayer.ts';
 import { type OptionDialog, OptionDialogs } from '../frame/OptionDialogs.tsx';
@@ -42,8 +44,8 @@ import { badgedIcon } from '../../extended/icons.ts';
 import { type CustomMap, readMapLink } from '../../extended/customMap.ts';
 import { loadMap } from '../../formats/mapData.ts';
 
-/** 바탕화면 아이콘으로 여는 앱(설계 2026-11-11 §3): 원작, 확장판, 맵 에디터, BGM 재생기 */
-type App = 'original' | 'ex' | 'editor' | 'player';
+/** 바탕화면 아이콘으로 여는 앱(설계 2026-11-11 §3): 원작, 확장판, 맵 에디터, BGM 재생기, 갤러리 */
+type App = 'original' | 'ex' | 'editor' | 'player' | 'gallery';
 interface Badges {
   readonly ex: string;
   readonly editor: string;
@@ -51,6 +53,8 @@ interface Badges {
   readonly editorSmall: string;
   readonly player: string;
   readonly playerSmall: string;
+  readonly gallery: string;
+  readonly gallerySmall: string;
 }
 
 // 원작은 시작 때 한 번 시드를 두고(0x452ecf) 판을 넘어 난수 상태를 이어 간다
@@ -163,8 +167,8 @@ export function Play() {
   useEffect(() => {
     if (!chrome) return;
     let alive = true;
-    void Promise.all([badgedIcon(chrome.launchIcon, 'ex'), badgedIcon(chrome.launchIcon, 'editor'), badgedIcon(chrome.icon, 'ex'), badgedIcon(chrome.icon, 'editor'), badgedIcon(chrome.launchIcon, 'bgm'), badgedIcon(chrome.icon, 'bgm')]).then(
-      ([ex, editor, exSmall, editorSmall, player, playerSmall]) => alive && setBadges({ ex, editor, exSmall, editorSmall, player, playerSmall }),
+    void Promise.all([badgedIcon(chrome.launchIcon, 'ex'), badgedIcon(chrome.launchIcon, 'editor'), badgedIcon(chrome.icon, 'ex'), badgedIcon(chrome.icon, 'editor'), badgedIcon(chrome.launchIcon, 'bgm'), badgedIcon(chrome.icon, 'bgm'), badgedIcon(chrome.launchIcon, 'gallery'), badgedIcon(chrome.icon, 'gallery')]).then(
+      ([ex, editor, exSmall, editorSmall, player, playerSmall, gallery, gallerySmall]) => alive && setBadges({ ex, editor, exSmall, editorSmall, player, playerSmall, gallery, gallerySmall }),
       () => undefined, // 그리지 못하면 원작 아이콘만
     );
     return () => {
@@ -271,6 +275,8 @@ export function Play() {
           />
         ) : app === 'player' && badges ? (
           <BgmPlayer table={chrome.bgm.table} devices={chrome.devices} usable={devices} initialDevice={opts.device} icon={badges.playerSmall} onClose={() => location.reload()} />
+        ) : app === 'gallery' && badges ? (
+          <Gallery original={original} icon={badges.gallerySmall} onClose={() => location.reload()} />
         ) : app === 'original' ? (
         <FrameWindow title={frameTitle(original.exe, ctx)} icon={chrome.icon} menu={chrome.menu} flags={flags} onCommand={command} onClose={closeGame} screen={screen} metrics={WIN98}>
           {(client) =>
@@ -439,6 +445,7 @@ export function Play() {
                 <LaunchIcon icon={badges.ex} label="Vantage Master V2 EX" screen={screen} active={!wizard} onOpen={openEx} storageKey="vmv2.iconPos.ex" home={{ x: 8, y: 8 + ICON_STEP }} initiallySelected={false} autoFocus={false} />
                 <LaunchIcon icon={badges.editor} label="VM2 맵 에디터" screen={screen} active={!wizard} onOpen={() => setApp('editor')} storageKey="vmv2.iconPos.editor" home={{ x: 8, y: 8 + 2 * ICON_STEP }} initiallySelected={false} autoFocus={false} />
                 <LaunchIcon icon={badges.player} label={PLAYER_TITLE} screen={screen} active={!wizard} onOpen={() => setApp('player')} storageKey="vmv2.iconPos.player" home={{ x: 8, y: 8 + 3 * ICON_STEP }} initiallySelected={false} autoFocus={false} />
+                <LaunchIcon icon={badges.gallery} label={GALLERY_TITLE} screen={screen} active={!wizard} onOpen={() => setApp('gallery')} storageKey="vmv2.iconPos.gallery" home={{ x: 8, y: 8 + 4 * ICON_STEP }} initiallySelected={false} autoFocus={false} />
               </>
             )}
           </>

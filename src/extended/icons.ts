@@ -1,5 +1,5 @@
-// 확장판·에디터·BGM 재생기 아이콘: 원작 아이콘(사용자 원본의 exe 리소스, 실행 때 읽음) 위에 표식을 그린다. 그림 파일을 저장소에 두지 않는다
-export type Badge = 'ex' | 'editor' | 'bgm';
+// 확장판·에디터·BGM 재생기·갤러리 아이콘: 원작 아이콘(사용자 원본의 exe 리소스, 실행 때 읽음) 위에 표식을 그린다. 그림 파일을 저장소에 두지 않는다
+export type Badge = 'ex' | 'editor' | 'bgm' | 'gallery';
 
 export interface BadgeArt {
   /** 표식 상자(아이콘 픽셀): 오른쪽 아래, line은 검은 테두리 두께(없으면 0), fill은 상자 바탕색 */
@@ -16,6 +16,9 @@ const EX_SMALL = ['###.#.#', '#...#.#', '##...#.', '#...#.#', '###.#.#'];
 // 이은 8분음표(BGM 재생기)
 const NOTE_BIG = ['..########', '..########', '..##....##', '..##....##', '..##....##', '..##....##', '.###...###', '####..####', '####..####', '.##....##.'];
 const NOTE_SMALL = ['.#####', '.#...#', '.#...#', '.#...#', '##..##', '##..##'];
+// 액자 속 해와 산(갤러리)
+const FRAME_BIG = ['##########', '#........#', '#.....##.#', '#.....##.#', '#...#....#', '#..###.#.#', '#.########', '##########'];
+const FRAME_SMALL = ['######', '#...##', '#.#..#', '######'];
 // 16px 아이콘의 연필(8픽셀 상자에는 그려 고른 연필이 넘친다): # 테두리, p 지우개, y 몸통, w 깎은 나무, L 심
 const PENCIL_SMALL = ['....#.', '...#p#', '..#y#.', '.#y#..', '#w#...', 'L#....'];
 const PENCIL_COLORS: Readonly<Record<string, string>> = { '#': '#000000', p: '#f08aa0', y: '#ffd020', w: '#f0c890', L: '#202020' };
@@ -36,11 +39,12 @@ export function badgeArt(kind: Badge, size: number): BadgeArt {
     box = { x: size - g.w - 2 * mx, y: size - g.h - 2 * my, w: g.w + 2 * mx, h: g.h + 2 * my, line: 0, fill: '#c00000' };
     content = { w: g.w, h: g.h, at: (x, y) => (g.at(x, y) ? WHITE : null) };
   } else {
-    // 검은 테두리 상자 안에 연필(파랑)·음표(초록): 금빛 원작 아이콘 위에서도 보이게
+    // 검은 테두리 상자 안에 연필(파랑)·음표(초록)·액자(보라): 금빛 원작 아이콘 위에서도 보이게
     const inner = size >= 32 ? 16 * scale : 8;
-    box = { x: size - inner - 2, y: size - inner - 2, w: inner + 2, h: inner + 2, line: 1, fill: kind === 'editor' ? '#1856c8' : '#007030' };
-    const note = size >= 32 ? glyph(NOTE_BIG, scale) : glyph(NOTE_SMALL, 1);
-    if (kind === 'bgm') content = { w: note.w, h: note.h, at: (x, y) => (note.at(x, y) ? WHITE : null) };
+    box = { x: size - inner - 2, y: size - inner - 2, w: inner + 2, h: inner + 2, line: 1, fill: kind === 'editor' ? '#1856c8' : kind === 'bgm' ? '#007030' : '#7030a0' };
+    const [big, small] = kind === 'bgm' ? [NOTE_BIG, NOTE_SMALL] : [FRAME_BIG, FRAME_SMALL];
+    const mark = size >= 32 ? glyph(big, scale) : glyph(small, 1);
+    if (kind !== 'editor') content = { w: mark.w, h: mark.h, at: (x, y) => (mark.at(x, y) ? WHITE : null) };
     else content = size >= 32 ? pencil(inner) : { w: 6, h: 6, at: (x, y) => PENCIL_COLORS[PENCIL_SMALL[y][x]] ?? null };
   }
   for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) put(x, y, x < box.x + box.line || y < box.y + box.line || x >= box.x + box.w - box.line || y >= box.y + box.h - box.line ? BLACK : box.fill);

@@ -17,7 +17,7 @@ import type { Effect, Stage } from './stage.ts';
 
 const ATTACK_GRAPHICS = 0x46089c; // [그림 번호 × 2 + 진영] → 공격 그림 리소스(0x422850, 페이지 0x2c6)
 const ATTACK_LAYOUTS = 0x460a34; // → 배치 묶음 6(0x422a45)
-const SCRIPTS = 0x460bcc; // [그림 번호] → 연출 스크립트(0x422bde)
+export const SCRIPTS = 0x460bcc; // [그림 번호] → 연출 스크립트(0x422bde)
 const VANISH_GRAPHICS = 0x461eac; // [마스터 번호 × 2 + 진영] → 마스터 소멸 그림(0x4229e0)
 const VANISH_LAYOUTS = 0x461f84; // → 마스터 소멸 배치(0x422b79)
 const REACTIONS = [0x45fb60, 0x45fc10, 0x45fcb0]; // 반응 스크립트 0x45fcf0[종류]
@@ -29,10 +29,10 @@ const MISSILE_PAGE = 0x2f3;
 const MISSILE_SET = 8;
 const CAST_GRAPHICS = 0x460c98; // [그림 번호 × 2 + 진영] → 시전 그림(0x422881, 페이지 0x2c6)
 const CAST_LAYOUTS = 0x460e30; // → 시전 배치(0x422a67, 묶음 6)
-const CAST_SCRIPTS = 0x460fc8; // [그림 번호] → 시전 스크립트(0x422bfa)
+export const CAST_SCRIPTS = 0x460fc8; // [그림 번호] → 시전 스크립트(0x422bfa)
 const EFFECT_GRAPHICS = 0x461094; // [행동 × 2 + 진영] → 대상 칸 효과 그림(0x4228b2, 페이지 0x2d5)
 const EFFECT_LAYOUTS = 0x4611a4; // → 효과 배치(0x422a89, 묶음 7)
-const ACTION_SCRIPTS = 0x4612b4; // [행동] → 효과 스크립트(0x422c16)
+export const ACTION_SCRIPTS = 0x4612b4; // [행동] → 효과 스크립트(0x422c16)
 const MAGIC_MISSILE_GRAPHICS = 0x461828; // [그림 번호] → 진영마다 각 12칸 마법 투사체 그림(0x422986)
 const MAGIC_MISSILE_LAYOUTS = 0x461de0; // (0x422b2e)
 const CHARGE_GRAPHIC = 0x30094; // 연출 번호 2 시전의 모으기 그림(0x414397, 페이지 0x2f3)
@@ -41,7 +41,7 @@ const EFFECT_PAGE = 0x2d5;
 const EFFECT_SET = 7;
 const SPARK_SCRIPT = 0x45f94c; // 빗나감 표시(0x413ddb)
 const TRAIL_SCRIPT = 0x45f97c; // 마법 투사체 자취(0x413fde)
-const CHARGE_SOUNDS = 0x45f8e0; // [유닛 +2 종류] → 연출 번호 2 효과음(0x413b45, 칸 3)
+export const CHARGE_SOUNDS = 0x45f8e0; // [유닛 +2 종류] → 연출 번호 2 효과음(0x413b45, 칸 3)
 const DAMAGE = 0; // 행동 종류(+0x06)
 const HEAL = 1;
 const STATUS = 2;
@@ -50,7 +50,7 @@ const END = 0x31;
 const s8 = (v: number) => (v << 24) >> 24;
 
 export const u32 = (exe: Stage['art']['exe'], at: number) => new DataView(exe.read(at, 4).buffer).getUint32(0, true);
-const words = (b: Uint8Array) => new Int32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~3)));
+export const words = (b: Uint8Array) => new Int32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.byteLength & ~3)));
 
 /** exe 안 스크립트(0x31까지) */
 export function exeScript(stage: Stage, at: number): Int32Array {

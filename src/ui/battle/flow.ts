@@ -16,7 +16,7 @@ import type { SoundCall } from './sound.ts';
 import type { Stage } from './stage.ts';
 
 const SUMMON_SCRIPT = 0x45f9ac; // 소환 스크립트(0x414059)
-const SUMMON_SOUNDS = 0x45faf4; // [마스터 +2 종류] → 소환 효과음(칸 3)
+export const SUMMON_SOUNDS = 0x45faf4; // [마스터 +2 종류] → 소환 효과음(칸 3)
 const SUMMON_GRAPHIC = 0xf; // 소환 효과 그림 → 페이지 0x2d5
 const SUMMON_LAYOUT = 0x10; // → 묶음 7
 const CAPTURE_SCRIPT = 0x45fd5c; // 마정석 점령(0x41481d)
